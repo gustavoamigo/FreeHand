@@ -17,7 +17,7 @@ def test_the_model_sees_the_window_in_its_status_line(tmp_path):
     finally:
         srv.close()
     status = [t for t in developer_texts(transcript(h)) if "[harness] turn 1" in t][0]
-    assert "context 1,000 / 500,000 tokens" in status
+    assert "context 1,000 out of a 500,000-token limit |" in status
 
 
 def test_benchmark_sessions_without_a_window_keep_the_old_status_line(tmp_path):
