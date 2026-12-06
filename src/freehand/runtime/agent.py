@@ -40,6 +40,7 @@ import threading
 import time
 import traceback
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
@@ -500,6 +501,67 @@ def viewed_images(before: list[Any], after: list[Any]) -> list[dict[str, int]] |
     if i < len(a) or label > VIEW_LABEL_CHARS:
         return None
     return [image_size(d) for d in added]
+
+
+def local_image_path(url: str, workdir: str) -> Path | None:
+    """The file an image URL names when it is a local path or a file: URL; None for data:, http(s): and other URLs.
+    A relative path is read from the workdir, where the model's commands run."""
+    if url.startswith("file://"):
+        url = urllib.parse.unquote(url[len("file://"):])
+    elif re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", url):
+        return None
+    path = Path(url).expanduser()
+    return path if path.is_absolute() else Path(workdir) / path
+
+
+def inline_local_images(items: list[Any], workdir: str) -> list[str]:
+    """Store every image part that names a local file as the file's bytes (a data: URL; base64 for Messages), in
+    place. The transcript then holds what the model looked at, not a file name that a server reads again on every
+    request: overwriting, moving or deleting the file later changes nothing. A file that cannot be read, or is not a
+    PNG, JPEG, GIF or WebP image, becomes a text part saying so. Returns one line per such file."""
+    problems: list[str] = []
+
+    def inline(part: dict[str, Any]) -> dict[str, Any] | None:
+        kind = part["type"]
+        raw = part.get("source") if kind == "image" else part.get("image_url")
+        if kind == "image":
+            url = raw.get("url") if isinstance(raw, dict) and raw.get("type") == "url" else None
+        else:
+            url = raw.get("url") if isinstance(raw, dict) else raw
+        path = local_image_path(url, workdir) if isinstance(url, str) and url else None
+        if path is None:
+            return None
+        try:
+            data = path.read_bytes()
+        except OSError as exc:
+            problem = f"{url}: {exc.strerror or exc}"
+        else:
+            mime = image_mime(data)
+            if mime:
+                b64 = base64.b64encode(data).decode("ascii")
+                if kind == "image":
+                    return {**part, "source": {"type": "base64", "media_type": mime, "data": b64}}
+                inlined = f"data:{mime};base64,{b64}"
+                return {**part, "image_url": {**raw, "url": inlined} if isinstance(raw, dict) else inlined}
+            problem = f"{url} is not a PNG, JPEG, GIF or WebP image"
+        problems.append(problem)
+        text_type = "input_text" if kind == "input_image" else "text"
+        return {"type": text_type, "text": f"[harness] image not attached: {problem}"}
+
+    def visit(value: Any) -> None:
+        if isinstance(value, dict):
+            for v in value.values():
+                visit(v)
+        elif isinstance(value, list):
+            for i, v in enumerate(value):
+                new = inline(v) if isinstance(v, dict) and v.get("type") in IMAGE_TYPES else None
+                if new is not None:
+                    value[i] = new
+                else:
+                    visit(v)
+
+    visit(items)
+    return problems
 
 
 def strip_image_parts(items: list[dict[str, Any]]) -> int:
@@ -1005,7 +1067,9 @@ class Agent:
 
     def load_transcript_if_edited(self, when: str = "before the call") -> None:
         """Adopt an edited transcript.json. Items appended since the file was written (this turn's model output and tool
-        results, when the edit happened mid-turn through bash) are kept after the edited items."""
+        results, when the edit happened mid-turn through bash) are kept after the edited items, except when the edit
+        only added items at the end: those go after this turn's items, where the model looks for them. Images added by
+        file path are stored as their bytes."""
         p = self.h / "transcript.json"
         try:
             raw = p.read_bytes()
@@ -1025,13 +1089,23 @@ class Agent:
             return
         before = self.saved_len
         old = self.items[:before]
+        # An edit that only adds at the end (viewing an image, as the prompt says) means "after what I have seen":
+        # placed before this turn's call and result, the image sat above the request for it and looked like it never
+        # arrived.
+        appended = bool(tail) and len(items) > before and items[:before] == old
+        unreadable = inline_local_images(items, str(self.cfg.get("workdir") or "/app"))
         self.trace.edit(self.meta["turn"], when, old, items)
-        self.items = items + tail
+        self.items = items[:before] + tail + items[before:] if appended else items + tail
         self.transcript_sha = sha(raw)
         self.edited_pending = True
         self.meta["transcript_edits"] += 1
-        kept = f"; the {len(tail)} items of the current turn were appended after them" if tail else ""
+        if appended:
+            kept = f"; what you added was placed after the {len(tail)} items of the current turn"
+        else:
+            kept = f"; the {len(tail)} items of the current turn were appended after them" if tail else ""
         self.notes.append(f"[harness] loaded your edited transcript.json ({before} -> {len(items)} items{kept}).")
+        if unreadable:
+            self.notes.append("[harness] image not attached (its part became text): " + "; ".join(unreadable))
         # tokens: the context before the edit (the last request's real input, or the previous edit's estimate when
         # two edits come before the next request), and an estimate of the edited context until the next request
         t0 = self.context_est or int(self.meta.get("last_context_tokens") or 0)
