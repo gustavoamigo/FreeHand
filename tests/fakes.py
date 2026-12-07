@@ -141,7 +141,10 @@ def run_runner(h: Path, timeout=120) -> subprocess.CompletedProcess:
                           capture_output=True, text=True, timeout=timeout)
 
 
-def expected_prompt(h: Path, image_part: str = "an input_image part") -> str:
+RESPONSES_IMAGE_PART = 'an input_image part, like {"type": "input_image", "image_url": "/path/to/shot.png"}'
+
+
+def expected_prompt(h: Path, image_part: str = RESPONSES_IMAGE_PART) -> str:
     return PROMPT.read_text().replace("{transcript_path}", str(h / "transcript.json")).replace("{image_part}", image_part)
 
 

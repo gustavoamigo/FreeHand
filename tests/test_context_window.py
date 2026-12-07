@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 from http.server import BaseHTTPRequestHandler
 
+import pytest
+
 from fakes import FakeAuth, FakeResponses, call, developer_texts, say, load_runtime, make_session, send_json, transcript
 from freehand import session, ui
 from test_runtime import serve
@@ -17,7 +19,8 @@ def test_the_model_sees_the_window_in_its_status_line(tmp_path):
     finally:
         srv.close()
     status = [t for t in developer_texts(transcript(h)) if "[harness] turn 1" in t][0]
-    assert "context 1,000 out of a 500,000-token limit |" in status
+    assert "context 1,000 tokens (0% of the 500,000-token limit) |" in status
+    assert status.endswith("| decide whether your context needs pruning or reorganizing")
 
 
 def test_benchmark_sessions_without_a_window_keep_the_old_status_line(tmp_path):
@@ -90,3 +93,39 @@ def test_every_claude_or_gpt_model_with_a_window_has_a_price():
     from freehand.runtime import agent
     missing = [m for m in session.CONTEXT_WINDOWS if m.startswith(("claude-", "gpt-")) and m not in agent.PRICING]
     assert not missing, missing
+
+
+def status_lines(tmp_path, tokens, **config):
+    h = make_session(tmp_path, "http://127.0.0.1:9", context_window=262_144, **config)
+    agent = load_runtime(h).Agent(h)
+    agent.start()
+    lines = {}
+    for n in tokens:
+        agent.meta["last_context_tokens"] = n
+        lines[n] = agent.status_line()
+    return lines
+
+
+def test_past_a_quarter_of_the_window_the_status_line_gives_the_reason_to_prune(tmp_path):
+    lines = status_lines(tmp_path, (65_000, 65_536, 261_000))
+    assert "context 65,000 tokens (24% of the 262,144-token limit)" in lines[65_000]
+    assert lines[65_000].endswith("| decide whether your context needs pruning or reorganizing")
+    assert "(25% of the 262,144-token limit)" in lines[65_536]
+    assert lines[65_536].endswith("| context over 25%: pruning would help you stay more focused and do better work")
+    assert "(99% of the 262,144-token limit)" in lines[261_000]            # rounded down, never a full 100%
+
+
+@pytest.mark.parametrize("percent,tokens,hinted", [(50, 130_000, False), (50, 131_072, True), (100, 261_000, False)])
+def test_the_hint_threshold_is_a_setting_and_100_turns_it_off(tmp_path, percent, tokens, hinted):
+    line = status_lines(tmp_path, (tokens,), context_hint_percent=percent)[tokens]
+    assert line.endswith(f"| context over {percent}%: pruning would help you stay more focused and do better work") \
+        == hinted
+    assert line.endswith("| decide whether your context needs pruning or reorganizing") != hinted
+
+
+@pytest.mark.parametrize("value", [0, 101, 2.5, "25", True])
+def test_an_invalid_hint_threshold_keeps_the_previous_settings(tmp_path, value):
+    h = make_session(tmp_path, "http://127.0.0.1:9", context_window=262_144, context_hint_percent=value)
+    agent = load_runtime(h).Agent(h)
+    agent.start()
+    assert any("context_hint_percent must be a whole number from 1 to 100" in n for n in agent.notes)

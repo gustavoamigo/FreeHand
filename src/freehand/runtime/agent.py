@@ -217,6 +217,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "max_cost_usd": None,
     "pricing_per_token": None,
     "context_window": None,
+    "context_hint_percent": 25,
     "shell_environment_policy": None,
     "send_reasoning": "auto",
     "request_extra": None,
@@ -256,6 +257,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
                              "cache_write (default: the input rate); null = the built-in price of the model (a gateway "
                              "prefix such as gw- is ignored), or no cost shown when the model is unknown",
         "context_window": "the model's context window in tokens, shown to you in the status line; null = not shown",
+        "context_hint_percent": ("from this share of the context window on, the status line says pruning would help; "
+                                 "100 = never"),
         "shell_environment_policy": "Subprocess env filter: inherit (all|core|none), "
                                     "ignore_default_excludes, exclude, include_only, set",
         "send_reasoning": "openai-chat: auto | true | false: send earlier reasoning back where the model expects it",
@@ -514,39 +517,65 @@ def local_image_path(url: str, workdir: str) -> Path | None:
     return path if path.is_absolute() else Path(workdir) / path
 
 
+def image_part_of_kind(kind: str, url: str, mime: str = "", b64: str = "") -> dict[str, Any]:
+    """An image part of *kind* in its API's own shape, from a URL, or from bytes (*mime*, *b64*)."""
+    if kind == "image":
+        return {"type": "image", "source": {"type": "base64", "media_type": mime, "data": b64} if b64
+                else {"type": "url", "url": url}}
+    if kind == "input_image":
+        return {"type": "input_image", "image_url": url}
+    return {"type": "image_url", "image_url": {"url": url}}
+
+
 def inline_local_images(items: list[Any], workdir: str) -> list[str]:
     """Store every image part that names a local file as the file's bytes (a data: URL; base64 for Messages), in
     place. The transcript then holds what the model looked at, not a file name that a server reads again on every
-    request: overwriting, moving or deleting the file later changes nothing. A file that cannot be read, or is not a
-    PNG, JPEG, GIF or WebP image, becomes a text part saying so. Returns one line per such file."""
+    request: overwriting, moving or deleting the file later changes nothing.
+
+    A part whose address is not where its API reads it (a top-level url or path, a path inside image_url or source) is
+    rewritten into the API's shape: what it means is clear, and a strict format only costs a small model turns of
+    guessing. A part that names no readable image file becomes a text part saying so. Returns one line per such part."""
     problems: list[str] = []
 
     def inline(part: dict[str, Any]) -> dict[str, Any] | None:
         kind = part["type"]
-        raw = part.get("source") if kind == "image" else part.get("image_url")
+        raw = part.get("image_url")
+        src = part.get("source") if isinstance(part.get("source"), dict) else {}
         if kind == "image":
-            url = raw.get("url") if isinstance(raw, dict) and raw.get("type") == "url" else None
+            native = src.get("url") if src.get("type") == "url" else None
+            if src.get("type") == "base64" and src.get("data"):
+                return None
+            if part.get("path") and not src:
+                return None                    # Messages' own path block: read when sent (Anthropic.params)
         else:
-            url = raw.get("url") if isinstance(raw, dict) else raw
-        path = local_image_path(url, workdir) if isinstance(url, str) and url else None
-        if path is None:
-            return None
-        try:
-            data = path.read_bytes()
-        except OSError as exc:
-            problem = f"{url}: {exc.strerror or exc}"
-        else:
-            mime = image_mime(data)
-            if mime:
+            native = raw.get("url") if isinstance(raw, dict) else raw
+        native = native if isinstance(native, str) and native else None
+        if native and local_image_path(native, workdir) is None:
+            return None                                    # a data: or http(s) URL where the API reads it
+        extra = [part.get("url"), part.get("path"), src.get("path"), raw.get("path") if isinstance(raw, dict) else None]
+        candidates = [c for c in [native, *extra] if isinstance(c, str) and c]
+        if not candidates:
+            return None                                    # other wrappers are repaired when sent (normalize_images)
+        for c in candidates:
+            path = local_image_path(c, workdir)
+            if path is None:                               # a URL, but not in the API's field
+                return image_part_of_kind(kind, c)
+            if path.is_file():
+                try:
+                    data = path.read_bytes()
+                except OSError as exc:
+                    return _unattached(kind, f"{c}: {exc.strerror or exc}")
+                mime = image_mime(data)
+                if not mime:
+                    return _unattached(kind, f"{c} is not a PNG, JPEG, GIF or WebP image")
                 b64 = base64.b64encode(data).decode("ascii")
-                if kind == "image":
-                    return {**part, "source": {"type": "base64", "media_type": mime, "data": b64}}
-                inlined = f"data:{mime};base64,{b64}"
-                return {**part, "image_url": {**raw, "url": inlined} if isinstance(raw, dict) else inlined}
-            problem = f"{url} is not a PNG, JPEG, GIF or WebP image"
+                return image_part_of_kind(kind, f"data:{mime};base64,{b64}", mime, b64)
+        return _unattached(kind, "no file at " + " or ".join(dict.fromkeys(candidates)))
+
+    def _unattached(kind: str, problem: str) -> dict[str, Any]:
         problems.append(problem)
-        text_type = "input_text" if kind == "input_image" else "text"
-        return {"type": text_type, "text": f"[harness] image not attached: {problem}"}
+        return {"type": "input_text" if kind == "input_image" else "text",
+                "text": f"[harness] image not attached: {problem}"}
 
     def visit(value: Any) -> None:
         if isinstance(value, dict):
@@ -962,6 +991,9 @@ class Agent:
             _compaction.validate(data.get("compaction"))
             if "progress_updates" in data and type(data["progress_updates"]) is not bool:
                 raise ValueError("progress_updates must be true or false")
+            hint = data.get("context_hint_percent", 25)
+            if type(hint) is not int or not 1 <= hint <= 100:
+                raise ValueError("context_hint_percent must be a whole number from 1 to 100")
         except Exception as exc:  # noqa: BLE001
             self.notes.append(f"[harness] config.json is not valid JSON ({exc}); the previous settings stay in effect.")
             return
@@ -1105,7 +1137,11 @@ class Agent:
             kept = f"; the {len(tail)} items of the current turn were appended after them" if tail else ""
         self.notes.append(f"[harness] loaded your edited transcript.json ({before} -> {len(items)} items{kept}).")
         if unreadable:
-            self.notes.append("[harness] image not attached (its part became text): " + "; ".join(unreadable))
+            example = getattr(self.provider, "image_example", "")
+            shape = (f" An image part looks like {example}, with a file path or an http(s) or data: URL."
+                     if example else "")
+            self.notes.append("[harness] image not attached (its part became text): " + "; ".join(unreadable) + "."
+                              + shape)
         # tokens: the context before the edit (the last request's real input, or the previous edit's estimate when
         # two edits come before the next request), and an estimate of the edited context until the next request
         t0 = self.context_est or int(self.meta.get("last_context_tokens") or 0)
@@ -1663,11 +1699,17 @@ class Agent:
     def status_line(self) -> str:
         m = self.meta
         cost = f" | ${m['cost_usd']:.2f}" if m.get("cost_known", True) else ""
-        size = (f"{m['last_context_tokens']:,} out of a {int(self.cfg['context_window']):,}-token limit"
-                if self.cfg.get("context_window") else f"{m['last_context_tokens']:,} tokens")
-        return (f"[harness] turn {m['turn']} | context {size} | total in {m['input_tokens']:,} "
+        tokens, window = int(m["last_context_tokens"]), int(self.cfg.get("context_window") or 0)
+        used = 100 * tokens // window if window else 0       # rounded down: 99.6% must not read as a full window
+        share = f" ({used}% of the {window:,}-token limit)" if window else ""
+        # The decision is named here, at the end of the context, not in the system prompt: a small model stopped
+        # acting on the prompt's sentence once it was 100K tokens back. Past context_hint_percent, the reason comes too.
+        hint = int(self.cfg.get("context_hint_percent") or 25)
+        cue = (f"context over {hint}%: pruning would help you stay more focused and do better work"
+               if window and used >= hint else "decide whether your context needs pruning or reorganizing")
+        return (f"[harness] turn {m['turn']} | context {tokens:,} tokens{share} | total in {m['input_tokens']:,} "
                 f"(cached {m['cached_tokens']:,}) out {m['output_tokens']:,}{cost} | "
-                f"{(now() - m['t0']) / 60:.1f} min elapsed")
+                f"{(now() - m['t0']) / 60:.1f} min elapsed | {cue}")
 
     def finish(self, status: str, summary: str) -> None:
         self.meta["status"] = status

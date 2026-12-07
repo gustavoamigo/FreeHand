@@ -3,7 +3,8 @@
 Each provider keeps the transcript in its own API's native format, so what the model edits in transcript.json is what
 is sent. The agent loop only uses this interface:
 
-  image_part                  what an image is called in this API's transcript format (fills {image_part} in the prompt)
+  image_example               one image part in this API's transcript format, with a file path as its URL
+  image_part                  that part named and shown (fills {image_part} in the prompt)
   user(parts)                 a user message from Responses-style parts (input_text / input_image)
   note(text)                  a harness note or status line; add_note(agent, text) appends one where the API allows
   tool_result(call_id, text)  the result of one tool call
@@ -209,7 +210,8 @@ class Responses:
     name = RESPONSES
     api_base = "https://api.openai.com/v1"
     api_key_env = "OPENAI_API_KEY"
-    image_part = "an input_image part"
+    image_example = '{"type": "input_image", "image_url": "/path/to/shot.png"}'
+    image_part = f"an input_image part, like {image_example}"
 
     def user(self, parts: list[dict[str, Any]]) -> dict[str, Any]:
         return {"type": "message", "role": "user", "content": parts}
@@ -789,7 +791,8 @@ class Chat:
     name = CHAT
     api_base = ""                 # no default: set api_base for the service you use
     api_key_env = "OPENAI_API_KEY"
-    image_part = "an image_url part"
+    image_example = '{"type": "image_url", "image_url": {"url": "/path/to/shot.png"}}'
+    image_part = f"an image_url part, like {image_example}"
 
     def user(self, parts: list[dict[str, Any]]) -> dict[str, Any]:
         if all(p.get("type") == "input_text" for p in parts):
@@ -1154,7 +1157,8 @@ class Anthropic:
     name = ANTHROPIC
     api_base = "https://api.anthropic.com"
     api_key_env = "ANTHROPIC_API_KEY"
-    image_part = "an image block"
+    image_example = '{"type": "image", "source": {"type": "url", "url": "/path/to/shot.png"}}'
+    image_part = f"an image block, like {image_example}"
 
     def user(self, parts: list[dict[str, Any]]) -> dict[str, Any]:
         content = []

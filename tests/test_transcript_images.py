@@ -83,7 +83,7 @@ def test_an_unreadable_image_becomes_text_and_a_note(tmp_path, shape, problem):
 
     part = agent.items[-1]["content"][0]
     assert part["type"] == ("input_text" if shape == "responses" else "text")
-    assert part["text"].startswith("[harness] image not attached: " + str(path))
+    assert part["text"].startswith("[harness] image not attached: ") and str(path) in part["text"]
     assert any(n.startswith("[harness] image not attached") and str(path) in n for n in agent.notes)
 
 
@@ -107,3 +107,45 @@ def test_an_edit_that_changes_earlier_items_keeps_the_current_turn_after_them(tm
 
     assert agent.items == [shorter, view] + TAIL
     assert any("the 2 items of the current turn were appended after them" in n for n in agent.notes)
+
+
+@pytest.mark.parametrize("part", [
+    {"type": "image_url", "image_url": "url", "path": "shots/race.png"},        # the address put beside the field
+    {"type": "image_url", "url": "file://{work}/shots/race.png"},               # a top-level url
+    {"type": "image", "url": "shots/race.png"},                                  # an image block with no source
+    {"type": "input_image", "path": "{work}/shots/race.png"},
+], ids=["path-beside-placeholder", "top-level-url", "image-without-source", "input-image-path"])
+def test_an_image_whose_path_is_in_the_wrong_field_is_still_attached(tmp_path, part):
+    """Shapes a small model wrote while guessing the format: what they mean is clear, so they are read, not refused."""
+    h, agent = started(tmp_path)
+    work = tmp_path / "work"
+    (work / "shots").mkdir()
+    (work / "shots" / "race.png").write_bytes(PNG)
+    part = json.loads(json.dumps(part).replace("{work}", str(work)))
+
+    edit_mid_turn(h, agent, [FIRST, {"role": "user", "content": [part]}])
+
+    shown = agent.items[-1]["content"][0]
+    assert shown["type"] == part["type"] and payload(shown) == PNG
+    assert set(shown) == ({"type", "source"} if part["type"] == "image" else {"type", "image_url"})
+    assert not any("not attached" in n for n in agent.notes)
+
+
+def test_a_remote_url_in_the_wrong_field_is_moved_where_the_api_reads_it(tmp_path):
+    h, agent = started(tmp_path)
+
+    misplaced = {"type": "image_url", "url": "https://x.test/a.png"}
+
+    edit_mid_turn(h, agent, [FIRST, {"role": "user", "content": [misplaced]}])
+
+    assert agent.items[-1]["content"][0] == {"type": "image_url", "image_url": {"url": "https://x.test/a.png"}}
+
+
+def test_the_note_for_an_unattached_image_shows_the_shape_that_works(tmp_path):
+    h, agent = started(tmp_path)
+
+    edit_mid_turn(h, agent, [FIRST, {"role": "user", "content": [{"type": "image_url", "image_url": "url"}]}])
+
+    note = next(n for n in agent.notes if n.startswith("[harness] image not attached"))
+    assert "no file at url" in note
+    assert agent.provider.image_example in note and agent.provider.image_example.startswith('{"type": "input_image"')
