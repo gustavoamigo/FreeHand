@@ -24,8 +24,11 @@
 > - **Images:** an image the model adds to `transcript.json` is stored as its bytes and placed after the turn that
 >   added it, and a path put in the wrong field is still read. The prompt shows the exact image part for the API.
 > - **Context:** the status line shows how full the context is, e.g. `context 130,437 tokens (49% of the
->   262,144-token limit)`, and ends with `decide whether your context needs pruning or reorganizing`. From
->   `context_hint_percent` of the window (default 25; 100 = never) it says pruning would help instead.
+>   262,144-token limit)`. From 25% of the window it ends with a short `49%: consider pruning` reminder, then again
+>   only once the context has grown by 5K tokens and 2 turns have passed since the last one
+>   ([settings](docs/config.md#context-reminders-and-masking-a-sessions-configjson)). The prompt says why good
+>   context management helps. `context_mask_every_turn`, off by default, is an experiment setting in which the
+>   harness masks old tool output itself.
 
 <!-- agentopt-series-line:start -->
 > 🧭 **Freehand is part of the AgentOpt series**, which covers each part of an agent system: [SkillLens](https://microsoft.github.io/SkillLens/) · [SkillOpt](https://microsoft.github.io/SkillOpt/) · [Resource2Skill](https://microsoft.github.io/Resource2Skill/) · [EnvOpt](https://microsoft.github.io/EnvOpt/) · [EvalOpt](https://microsoft.github.io/EvalOpt/) · **Freehand**. See the [AgentOpt series page](https://microsoft.github.io/SkillOpt/agentopt/).

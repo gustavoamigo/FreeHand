@@ -130,11 +130,15 @@ def test_prompt_names_the_real_transcript_path(tmp_path):
     assert f"Your editable context is stored in {h / 'transcript.json'}." in sent
     # Viewing an image is its own paragraph, and shows the part: as the last sentence about the context it read as
     # what editing is for, and "an image_url part" alone left a small model guessing the JSON.
-    assert (f"your version is what gets sent next.\n\nTo view an image, add it to {h / 'transcript.json'} as an "
+    # The reason for managing the context stays beside the instruction to edit it; the status line only reminds.
+    assert ("your version is what gets sent next. Good context management should reduce overhead and remove "
+            "irrelevant information from the context so you can stay more focused and do better work.\n\n"
+            f"To view an image, add it to {h / 'transcript.json'} as an "
             'input_image part, like {"type": "input_image", "image_url": "/path/to/shot.png"}, in a user message; '
             "a local file path works as the URL. You will see it on the next turn.") in sent
-    assert "Each time it arrives, decide whether your context needs pruning or reorganizing." in sent
-    assert "stay more focused" not in sent          # the reason is in the status line, past half the window
+    assert ("tokens and cost so far, and elapsed time; when your context has grown, it ends with a reminder to "
+            "consider pruning.") in sent
+    assert "decide whether your context needs pruning" not in sent
     assert "Tool: bash." in sent and "finish" not in sent
     assert "When the task is done, reply without calling a tool" in sent
     assert [t["name"] for t in srv.requests[0]["tools"]] == ["bash"]

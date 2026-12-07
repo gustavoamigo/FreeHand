@@ -218,6 +218,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "pricing_per_token": None,
     "context_window": None,
     "context_hint_percent": 25,
+    "context_hint_tokens": 5000,
+    "context_hint_turns": 2,
+    "context_mask_every_turn": False,
+    "context_mask_keep_tokens": 8000,
     "shell_environment_policy": None,
     "bash_profile": True,
     "send_reasoning": "auto",
@@ -258,8 +262,14 @@ DEFAULT_CONFIG: dict[str, Any] = {
                              "cache_write (default: the input rate); null = the built-in price of the model (a gateway "
                              "prefix such as gw- is ignored), or no cost shown when the model is unknown",
         "context_window": "the model's context window in tokens, shown to you in the status line; null = not shown",
-        "context_hint_percent": ("from this share of the context window on, the status line says pruning would help; "
-                                 "100 = never"),
+        "context_hint_percent": ("from this share of the context window on, the status line may end with a reminder to "
+                                 "consider pruning; 100 = never"),
+        "context_hint_tokens": ("a later reminder needs the context to have grown by this many tokens since the last "
+                                "one (and context_hint_turns turns to have passed)"),
+        "context_hint_turns": "a later reminder needs this many turns since the last one (and context_hint_tokens)",
+        "context_mask_every_turn": ("experiment: before every request, replace long tool results older than the newest "
+                                    "context_mask_keep_tokens with a one-line stub; false = never"),
+        "context_mask_keep_tokens": "context_mask_every_turn: the newest tokens of the transcript left as they are",
         "bash_profile": ("run commands in a login shell (bash -lc) that reads your profile; false = bash --noprofile "
                          "--norc -c, which inherits Freehand's environment and prints nothing from the profile"),
         "shell_environment_policy": "Subprocess env filter: inherit (all|core|none), "
@@ -433,6 +443,66 @@ def estimate_tokens(t0: int, before: list[Any], after: list[Any]) -> tuple[int |
         return None, bi, ai
     text = max(t0 - bi * IMAGE_TOKENS_EST, 0)
     return round(text * a / b + ai * IMAGE_TOKENS_EST), bi, ai
+
+
+MASK_PREFIX = "[harness: output masked to save context: "
+MASK_MIN_CHARS = 400                   # a shorter result costs about as much as the stub that would replace it
+
+
+def _result_text(content: Any) -> str | None:
+    """The text of a tool result's content (a string, or a list of parts), or None when it is neither."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(str(p.get("text") or "") for p in content
+                       if isinstance(p, dict) and p.get("type") in ("text", "input_text", "output_text"))
+    return None
+
+
+def _masked(content: Any, stub: str) -> Any:
+    """The stub in place of the result's text; any image part of a list stays (masking is about text)."""
+    if isinstance(content, str):
+        return stub
+    kind = next((p.get("type") for p in content if isinstance(p, dict)
+                 and p.get("type") in ("text", "input_text", "output_text")), "text")
+    return [{"type": kind, "text": stub}] + [p for p in content if not (
+        isinstance(p, dict) and p.get("type") in ("text", "input_text", "output_text"))]
+
+
+def mask_tool_results(items: list[dict[str, Any]], keep_tokens: int) -> dict[str, Any] | None:
+    """Replace long tool results that lie entirely before the newest *keep_tokens* of the transcript with a one-line
+    stub, in place. Tokens are estimated from characters (compaction.estimate), item by item from the end; an item is
+    old once the items after it already hold keep_tokens. Only the result's content changes, so every call keeps its
+    result. Returns what changed (for the journal), or None."""
+    after = [0] * (len(items) + 1)       # estimated tokens of items[i:]
+    for i in range(len(items) - 1, -1, -1):
+        after[i] = after[i + 1] + _compaction.estimate(items[i])
+    count = before = now_chars = 0
+    first = None
+    for i, item in enumerate(items):
+        if after[i + 1] < keep_tokens:
+            break
+        if item.get("type") == "function_call_output":                       # Responses
+            holders = [(item, "output")]
+        elif item.get("role") == "tool":                                     # Chat Completions
+            holders = [(item, "content")]
+        elif item.get("role") == "user" and isinstance(item.get("content"), list):   # Messages: tool_result blocks
+            holders = [(b, "content") for b in item["content"]
+                       if isinstance(b, dict) and b.get("type") == "tool_result"]
+        else:
+            continue
+        for holder, key in holders:
+            text = _result_text(holder.get(key))
+            if text is None or len(text) <= MASK_MIN_CHARS or text.startswith(MASK_PREFIX):
+                continue
+            line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")[:120]
+            stub = f"{MASK_PREFIX}{line}]"
+            holder[key] = _masked(holder[key], stub)
+            count += 1
+            before += len(text)
+            now_chars += len(stub)
+            first = i if first is None else first
+    return {"masked": count, "chars_before": before, "chars_after": now_chars, "first_index": first} if count else None
 
 
 IMAGE_TYPES = ("input_image", "image", "image_url")     # Responses, Messages, Chat Completions
@@ -1011,6 +1081,12 @@ class Agent:
             hint = data.get("context_hint_percent", 25)
             if type(hint) is not int or not 1 <= hint <= 100:
                 raise ValueError("context_hint_percent must be a whole number from 1 to 100")
+            for key in ("context_hint_tokens", "context_hint_turns", "context_mask_keep_tokens"):
+                value = data.get(key, 0)
+                if type(value) is not int or value < 0:
+                    raise ValueError(f"{key} must be a whole number of 0 or more")
+            if "context_mask_every_turn" in data and type(data["context_mask_every_turn"]) is not bool:
+                raise ValueError("context_mask_every_turn must be true or false")
         except Exception as exc:  # noqa: BLE001
             self.notes.append(f"[harness] config.json is not valid JSON ({exc}); the previous settings stay in effect.")
             return
@@ -1713,20 +1789,60 @@ class Agent:
                 fcntl.flock(f, fcntl.LOCK_UN)
 
     # ---- loop ----------------------------------------------------------------------------------------------------------- #
+    def mask_context(self) -> None:
+        """context_mask_every_turn, an experiment setting: the harness, not the model, cuts old tool output before
+        each request. transcript.json is saved afterwards so the model edits what is actually sent."""
+        if self.cfg.get("context_mask_every_turn") is not True:
+            return
+        done = mask_tool_results(self.items, int(self.cfg.get("context_mask_keep_tokens", 8000)))
+        if done:
+            self.journal("context_mask", **done)
+            self.save_transcript()
+            self.save_meta()
+
+    def context_share(self) -> tuple[int, int, int]:
+        """(context tokens, window, whole percent used); the percent is rounded down, so 99.6% never reads as a full
+        window, and is 0 without a known window."""
+        tokens, window = int(self.meta["last_context_tokens"]), int(self.cfg.get("context_window") or 0)
+        return tokens, window, (100 * tokens // window if window else 0)
+
+    def update_context_hint(self) -> bool:
+        """Once per turn: whether this turn's status line ends with the reminder to consider pruning. A cue on every
+        line is a fixed part of the line, easy to stop reading; this one comes past context_hint_percent and then
+        again only once the context has grown by context_hint_tokens AND context_hint_turns turns have passed. The
+        state lives in meta so a restarted harness keeps the spacing."""
+        m = self.meta
+        tokens, window, used = self.context_share()
+        if not window:
+            return False
+        if used < int(self.cfg.get("context_hint_percent") or 25):
+            # Below the threshold (the model pruned): the next crossing reminds again.
+            m["hint_tokens"] = m["hint_turn"] = None
+            return False
+        last = m.get("hint_turn")
+        if last is not None:
+            # Growth is measured from the smallest context since the last reminder, so a partial prune that stays
+            # above the threshold does not count the pruned tokens as room to grow back into.
+            base = min(int(m.get("hint_tokens") or 0), tokens)
+            m["hint_tokens"] = base
+            if (tokens - base < int(self.cfg.get("context_hint_tokens", 5000))
+                    or m["turn"] - int(last) < int(self.cfg.get("context_hint_turns", 2))):
+                return False
+        m["hint_tokens"], m["hint_turn"] = tokens, m["turn"]
+        self.journal("context_hint", context_tokens=tokens, percent=used)
+        return True
+
     def status_line(self) -> str:
         m = self.meta
         cost = f" | ${m['cost_usd']:.2f}" if m.get("cost_known", True) else ""
-        tokens, window = int(m["last_context_tokens"]), int(self.cfg.get("context_window") or 0)
-        used = 100 * tokens // window if window else 0       # rounded down: 99.6% must not read as a full window
+        tokens, window, used = self.context_share()
         share = f" ({used}% of the {window:,}-token limit)" if window else ""
-        # The decision is named here, at the end of the context, not in the system prompt: a small model stopped
-        # acting on the prompt's sentence once it was 100K tokens back. Past context_hint_percent, the reason comes too.
-        hint = int(self.cfg.get("context_hint_percent") or 25)
-        cue = (f"context over {hint}%: pruning would help you stay more focused and do better work"
-               if window and used >= hint else "decide whether your context needs pruning or reorganizing")
+        # The reminder sits here, at the end of the context, not only in the system prompt: a small model stopped
+        # acting on the prompt's sentence once it was 100K tokens back. update_context_hint() decided it this turn.
+        hint = f" | {used}%: consider pruning" if window and m.get("hint_turn") == m["turn"] else ""
         return (f"[harness] turn {m['turn']} | context {tokens:,} tokens{share} | total in {m['input_tokens']:,} "
                 f"(cached {m['cached_tokens']:,}) out {m['output_tokens']:,}{cost} | "
-                f"{(now() - m['t0']) / 60:.1f} min elapsed | {cue}")
+                f"{(now() - m['t0']) / 60:.1f} min elapsed{hint}")
 
     def finish(self, status: str, summary: str) -> None:
         self.meta["status"] = status
@@ -1843,6 +1959,7 @@ class Agent:
                     self.append_note(note)
                     self.journal("progress_reminder", count=progress.sent)
                     self.save_transcript()
+            self.mask_context()
             self.observe("model_call", turn=m["turn"])
             checkpoint = _compaction.usage_checkpoint(self) if _compaction.settings(self.cfg)["enabled"] else None
             try:
@@ -1975,6 +2092,7 @@ class Agent:
             self.load_transcript_if_edited(when="mid-turn")   # edited through bash during this turn: keep the edit
             self.flush_notes()                                 # so transcript.json is exactly what the next call sends
             if self.cfg.get("status_line", True):
+                self.update_context_hint()
                 self.append_note(self.status_line())
             self.save_transcript()
             self.save_meta()

@@ -325,6 +325,30 @@ Changes to a running session take effect after its current turn. Terminal users 
 new sessions, or the existing session's `config.json` while it is idle; the next turn reloads it. No main prompt,
 tool description, or status-line format is changed by this setting.
 
+### Context reminders and masking (a session's `config.json`)
+
+The status line after each turn shows the context size and, when the window is known, how much of it is used:
+`context 70,000 tokens (26% of the 262,144-token limit)`. From `context_hint_percent` of the window it may end with
+`| 26%: consider pruning`. The reminder comes at the first turn past the threshold, then again only once the
+context has grown by `context_hint_tokens` **and** `context_hint_turns` turns have passed since the last one. Growth
+counts from the smallest context since that reminder, so a partial prune is not counted as room to grow back into;
+falling below the threshold starts over, and the next crossing reminds at once. The spacing is kept in the session's
+`meta.json`, so it survives a restart, and each reminder is a `context_hint` entry in `log/journal.jsonl`.
+
+`context_mask_every_turn` is an experiment setting, off by default, that decides something for the model: before
+every request the harness replaces each tool result longer than 400 characters that lies entirely before the newest
+`context_mask_keep_tokens` of the transcript (estimated at four characters a token) with
+`[harness: output masked to save context: <its first line>]`. Tool calls and their pairing are kept, and
+`transcript.json` is saved with the stubs, so it is what is sent. Each masking is a `context_mask` journal entry.
+
+| Key | Values | Default | Meaning |
+|---|---|---|---|
+| `context_hint_percent` | 1–100 | `25` | share of the window from which the reminder can come; `100` = never |
+| `context_hint_tokens` | integer ≥ 0 | `5000` | growth since the last reminder needed for the next |
+| `context_hint_turns` | integer ≥ 0 | `2` | turns since the last reminder needed for the next |
+| `context_mask_every_turn` | `true`/`false` | `false` | mask old long tool results before every request |
+| `context_mask_keep_tokens` | integer ≥ 0 | `8000` | the newest tokens of the transcript that masking leaves alone |
+
 ### Credentials
 
 A key is looked up by the name in `api_key_env`: first in the environment, then among the keys saved with
