@@ -255,7 +255,7 @@ def test_shell_escape_during_process_start_is_not_lost(client, monkeypatch):
     process = SimpleNamespace(returncode=None)
     stopped = []
 
-    def run(command, cwd, limit, started):
+    def run(command, cwd, limit, started, profile=True):
         with pytest.raises(ControlError, match="already running"):
             controller.shell("second command", share=False)
         controller.interrupt()
