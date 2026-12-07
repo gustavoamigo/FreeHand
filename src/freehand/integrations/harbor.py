@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import shlex
 import shutil
 import tempfile
@@ -35,6 +36,16 @@ PKG = Path(__file__).resolve().parents[1]
 RUNTIME = PKG / "runtime"
 PROMPT = PKG / "prompt.md"
 ENV_NOTE = "<environment>\ncwd: /app (the task's container; you are {user})\n</environment>\n\n"
+
+
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def _last_line(out: str | None) -> str:
+    """The last line of a command's output, without terminal escapes: a compose wrapper (podman compose delegating
+    to podman-compose) prints a coloured banner before the output, ending its colour on the output's own line."""
+    lines = _ANSI.sub("", out or "").strip().splitlines()
+    return lines[-1].strip() if lines else ""
 
 
 def _coerce(raw: str, like: Any) -> Any:
@@ -120,7 +131,7 @@ class FreehandAgent(BaseAgent):
             for c in cands
         )
         r = await environment.exec(f"sh -c {shlex.quote(probe)}")
-        picked = (r.stdout or "").strip().splitlines()[-1].strip() if (r.stdout or "").strip() else ""
+        picked = _last_line(r.stdout)
         if not picked:
             raise RuntimeError("freehand setup failed: no writable harness root among "
                                f"{cands} (agent user {self._user or '?'}): {(r.stderr or '')[-400:]}")
@@ -130,7 +141,7 @@ class FreehandAgent(BaseAgent):
 
     async def setup(self, environment: BaseEnvironment) -> None:
         u = await environment.exec("id -un 2>/dev/null || id -u")
-        self._user = (u.stdout or "").strip() or "an unknown user"
+        self._user = _last_line(u.stdout) or "an unknown user"
         await self._pick_root(environment)
         q = shlex.quote(self.root)
         r = await environment.exec(f"mkdir -p {q}/src {q}/log {q}/.state && python3 --version")
