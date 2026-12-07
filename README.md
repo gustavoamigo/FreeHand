@@ -17,6 +17,16 @@
 
 # Freehand
 
+> **About this fork.** These changes target `qwen4-35b-a3b` (IQ4_XS) running locally behind an OpenAI-compatible
+> server; upstream Freehand is built for frontier models. They change what the model sees and have only been tried
+> with that model.
+>
+> - **Images:** an image the model adds to `transcript.json` is stored as its bytes and placed after the turn that
+>   added it, and a path put in the wrong field is still read. The prompt shows the exact image part for the API.
+> - **Context:** the status line shows how full the context is, e.g. `context 130,437 tokens (49% of the
+>   262,144-token limit)`, and ends with `decide whether your context needs pruning or reorganizing`. From
+>   `context_hint_percent` of the window (default 25; 100 = never) it says pruning would help instead.
+
 <!-- agentopt-series-line:start -->
 > 🧭 **Freehand is part of the AgentOpt series**, which covers each part of an agent system: [SkillLens](https://microsoft.github.io/SkillLens/) · [SkillOpt](https://microsoft.github.io/SkillOpt/) · [Resource2Skill](https://microsoft.github.io/Resource2Skill/) · [EnvOpt](https://microsoft.github.io/EnvOpt/) · [EvalOpt](https://microsoft.github.io/EvalOpt/) · **Freehand**. See the [AgentOpt series page](https://microsoft.github.io/SkillOpt/agentopt/).
 <!-- agentopt-series-line:end -->
