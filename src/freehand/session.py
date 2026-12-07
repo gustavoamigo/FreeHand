@@ -23,7 +23,7 @@ except ImportError:
 
 from freehand import modelmetadata
 from freehand.runtime import auth, providers
-from freehand.runtime.agent import DEFAULT_CONFIG, base_model
+from freehand.runtime.agent import DEFAULT_CONFIG, base_model, bash_label
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DEFAULT_MODEL = "gpt-6.1-sol"
@@ -44,7 +44,8 @@ DISPLAY_NOTE = ("\n## Displaying images\n\n"
 INTERACTIVE_NOTE = ("\nThis is an interactive session with a person. A reply without a tool call ends your turn and is "
                     "shown to them; their next message continues the session.\n")
 USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env", "bash_timeout_s", "request_extra",
-                 "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries",
+                 "shell_environment_policy", "bash_profile", "retry_budget_s", "request_max_retries",
+                 "stream_max_retries",
                  "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates",
                  "next_question",
                  "context_window", "max_output_tokens", "model_options", "service_tier")
@@ -977,11 +978,12 @@ def project_files(cwd: Path) -> list[Path]:
     return found
 
 
-def environment(cwd: Path) -> str:
+def environment(cwd: Path, profile: bool = True) -> str:
     system = platform.system()
     os_name = f"macOS {platform.mac_ver()[0]}" if system == "Darwin" else f"{system} {platform.release()}"
     shell = Path(os.environ.get("SHELL") or "sh").name
-    lines = [f"cwd: {cwd}", f"os: {os_name} ({platform.machine()})", f"shell: {shell} (commands run in bash -lc)",
+    lines = [f"cwd: {cwd}", f"os: {os_name} ({platform.machine()})",
+             f"shell: {shell} (commands run in {bash_label(profile)})",
              f"date: {time.strftime('%Y-%m-%d')}"]
     root = git_root(cwd)
     if root:
@@ -1043,12 +1045,12 @@ def skills(cwd: Path, project: bool = True) -> list[dict[str, str]]:
     return list(found.values())
 
 
-def context_block(cwd: Path, max_chars: int = 40000, project: bool = True) -> str:
+def context_block(cwd: Path, max_chars: int = 40000, project: bool = True, profile: bool = True) -> str:
     """Environment and instructions, sent once at the start of a session as part of the first message: the person's
     own AGENTS.md, the project's, where the skills are, and which MCP servers there are. *project* is False in a
     folder the person does not trust, whose AGENTS.md and skills are then left out.
     Nothing is added for what is not there, so a session without these files starts as it always did."""
-    parts = [f"<environment>\n{environment(cwd)}\n</environment>"]
+    parts = [f"<environment>\n{environment(cwd, profile)}\n</environment>"]
     mine = user_file()
     for f, tag in ([(mine, "user_instructions")] if mine else []) + [
             (f, "project_instructions") for f in (project_files(cwd) if project else [])]:

@@ -1783,17 +1783,18 @@ class Interactive:
         if not command:
             return
         limit = int(self.agent.cfg.get("tool_output_max_chars") or 40000)
+        profile = self.agent.cfg.get("bash_profile", True) is not False
         procs: list[Any] = []
         try:
             if self.prompt is None:                       # no screen to keep alive (a test, a pipe)
-                rc, output = inputs.run_shell(command, self.cwd, limit)
+                rc, output = inputs.run_shell(command, self.cwd, limit, profile=profile)
             else:
                 # in a thread, with a line saying it runs: the screen froze, and Esc could not stop it
                 # (it has no keyboard: an editor or a password prompt waits until Esc)
                 chunks: list[bytes] = []
                 done, got = self.wait(f"Running {command.splitlines()[0][:48]}",
                                       lambda: inputs.run_shell(command, self.cwd, limit, started=procs.append,
-                                                               output=chunks),
+                                                               output=chunks, profile=profile),
                                       tail=lambda: inputs.shown_so_far(chunks))
                 if not done:
                     if procs:
@@ -1940,7 +1941,8 @@ class Interactive:
             export.store_image(self.dir, data)
             parts.append(image_part(data))
         if self.fresh:
-            text = session.context_block(self.cwd, project=self.trusted()) + text
+            text = session.context_block(self.cwd, project=self.trusted(),
+                                         profile=self.agent.cfg.get("bash_profile", True) is not False) + text
             self.fresh = False
         t0 = time.time()
         try:

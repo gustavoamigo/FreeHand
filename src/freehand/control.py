@@ -680,7 +680,8 @@ class Controller:
             parts.append(image_part(data))
         if self.fresh:
             trusted = self.agent.cfg.get("project_instructions", True) is not False
-            text = session.context_block(self.cwd, project=trusted) + text
+            text = session.context_block(self.cwd, project=trusted,
+                                         profile=self.agent.cfg.get("bash_profile", True) is not False) + text
             self.fresh = False
         t0 = time.time()
         try:
@@ -814,7 +815,8 @@ class Controller:
         try:
             self.emit({"type": "shell_start", "command": command})
             rc, output = inputs.run_shell(command, self.cwd, int(self.agent.cfg.get("tool_output_max_chars") or 40000),
-                                          started=started)
+                                          started=started,
+                                          profile=self.agent.cfg.get("bash_profile", True) is not False)
         finally:
             with self.lock:
                 self.shell_proc = self.shell_cancel = None

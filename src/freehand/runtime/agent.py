@@ -219,6 +219,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "context_window": None,
     "context_hint_percent": 25,
     "shell_environment_policy": None,
+    "bash_profile": True,
     "send_reasoning": "auto",
     "request_extra": None,
     "accounts": None,
@@ -259,6 +260,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "context_window": "the model's context window in tokens, shown to you in the status line; null = not shown",
         "context_hint_percent": ("from this share of the context window on, the status line says pruning would help; "
                                  "100 = never"),
+        "bash_profile": ("run commands in a login shell (bash -lc) that reads your profile; false = bash --noprofile "
+                         "--norc -c, which inherits Freehand's environment and prints nothing from the profile"),
         "shell_environment_policy": "Subprocess env filter: inherit (all|core|none), "
                                     "ignore_default_excludes, exclude, include_only, set",
         "send_reasoning": "openai-chat: auto | true | false: send earlier reasoning back where the model expects it",
@@ -274,9 +277,20 @@ DEFAULT_CONFIG: dict[str, Any] = {
     },
 }
 
-def tool_specs(user: str = "root") -> list[dict[str, Any]]:
+def bash_invocation(profile: bool = True) -> list[str]:
+    """How bash runs a command. A login shell reads the person's profile, which sets PATH when Freehand was not started
+    from a terminal; without it the command inherits Freehand's environment, and nothing the profile prints (an
+    SDK's setup banner on every command) reaches the model's context."""
+    return ["-lc"] if profile else ["--noprofile", "--norc", "-c"]
+
+
+def bash_label(profile: bool = True) -> str:
+    return " ".join(["bash", *bash_invocation(profile)])
+
+
+def tool_specs(user: str = "root", profile: bool = True) -> list[dict[str, Any]]:
     """The one tool, bash. Its description names the account commands run as (root in most task containers)."""
-    specs = _tool_specs(user)
+    specs = _tool_specs(user, profile)
     params = specs[0]["parameters"]
     params["properties"]["description"] = {
         "type": "string",
@@ -299,13 +313,14 @@ def tool_specs(user: str = "root") -> list[dict[str, Any]]:
     return specs
 
 
-def _tool_specs(user: str) -> list[dict[str, Any]]:
+def _tool_specs(user: str, profile: bool = True) -> list[dict[str, Any]]:
     return [
     {
         "type": "function",
         "name": "bash",
         "description": (
-            f"Run a bash command (bash -lc) as {user} in the workdir from config.json. Returns combined stdout+stderr and the "
+            f"Run a bash command ({bash_label(profile)}) as {user} in the workdir from config.json. Returns combined "
+            "stdout+stderr and the "
             "exit code; the process group is killed after timeout_s seconds (default from config.json). For a job that "
             "should keep running, start it detached and log to a file: nohup CMD > LOG 2>&1 &  then read LOG later."
         ),
@@ -851,7 +866,7 @@ class Agent:
 
     @property
     def tools(self) -> list[dict[str, Any]]:
-        return tool_specs(self.user)
+        return tool_specs(self.user, self.cfg.get("bash_profile", True) is not False)
 
     # ---- files -------------------------------------------------------------------------------------------------- #
     def log(self, msg: str) -> None:
@@ -991,6 +1006,8 @@ class Agent:
             _compaction.validate(data.get("compaction"))
             if "progress_updates" in data and type(data["progress_updates"]) is not bool:
                 raise ValueError("progress_updates must be true or false")
+            if "bash_profile" in data and type(data["bash_profile"]) is not bool:
+                raise ValueError("bash_profile must be true or false")
             hint = data.get("context_hint_percent", 25)
             if type(hint) is not int or not 1 <= hint <= 100:
                 raise ValueError("context_hint_percent must be a whole number from 1 to 100")
@@ -1623,7 +1640,7 @@ class Agent:
         with open(outfile, "wb") as f:
             f.write(f"$ {cmd}\n".encode())
             f.flush()
-            argv = [shell, "-lc", cmd]
+            argv = [shell, *bash_invocation(self.cfg.get("bash_profile", True) is not False), cmd]
             p = subprocess.Popen(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT,
                                  stdin=subprocess.DEVNULL, start_new_session=True, env=env)
             with self._cancel_lock:

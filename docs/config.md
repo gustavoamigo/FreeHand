@@ -339,6 +339,7 @@ Freehand has no sandbox: commands run with your account's permissions. See the
 
 | Key | Values | Default | Meaning |
 |---|---|---|---|
+| `bash_profile` | `true`/`false` | `true` | `true` runs commands in a login shell (`bash -lc`) that reads your profile; `false` runs `bash --noprofile --norc -c`, which inherits Freehand's environment, so nothing the profile prints (an SDK's setup banner) reaches the model. Use `false` when Freehand starts from a shell that already loaded your profile |
 | `shell_environment_policy` | object | inherit all | subprocess env policy: `inherit` (`all`/`core`/`none`), `ignore_default_excludes` (`false` scrubs `*KEY*`/`*SECRET*`/`*TOKEN*`), `exclude`, `include_only`, `set` |
 | `hooks` | `{"<event>": [...]}` | none | user-only lifecycle hooks (`on_session_start`, `pre_bash`, `post_bash`, `post_turn`); non-zero `pre_bash` blocks the command |
 | `model_catalog_url` | URL or `null` | `https://models.dev/api.json` | catalog used by `freehand models --sync` for context windows and pricing; `null` disables sync |
