@@ -262,8 +262,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
                              "cache_write (default: the input rate); null = the built-in price of the model (a gateway "
                              "prefix such as gw- is ignored), or no cost shown when the model is unknown",
         "context_window": "the model's context window in tokens, shown to you in the status line; null = not shown",
-        "context_hint_percent": ("from this share of the context window on, the status line may end with a reminder to "
-                                 "consider pruning; 100 = never"),
+        "context_hint_percent": ("from this share of the context window on, the status line may end by saying that "
+                                 "pruning would help; 100 = never"),
         "context_hint_tokens": ("a later reminder needs the context to have grown by this many tokens since the last "
                                 "one (and context_hint_turns turns to have passed)"),
         "context_hint_turns": "a later reminder needs this many turns since the last one (and context_hint_tokens)",
@@ -1817,10 +1817,11 @@ class Agent:
         return tokens, window, (100 * tokens // window if window else 0)
 
     def update_context_hint(self) -> bool:
-        """Once per turn: whether this turn's status line ends with the reminder to consider pruning. A cue on every
-        line is a fixed part of the line, easy to stop reading; this one comes past context_hint_percent and then
-        again only once the context has grown by context_hint_tokens AND context_hint_turns turns have passed. The
-        state lives in meta so a restarted harness keeps the spacing."""
+        """Once per turn: whether this turn's status line ends with the reason to prune ("context over 25%: pruning
+        would help ...") instead of its usual ending. Shown on every line it is a fixed part of the line, easy to stop
+        reading; so it comes past context_hint_percent and then again only once the context has grown by
+        context_hint_tokens AND context_hint_turns turns have passed. The state lives in meta so a restarted harness
+        keeps the spacing."""
         m = self.meta
         tokens, window, used = self.context_share()
         if not window:
@@ -1849,12 +1850,15 @@ class Agent:
         cost = f" | ${m['cost_usd']:.2f}" if m.get("cost_known", True) else ""
         tokens, window, used = self.context_share()
         share = f" ({used}% of the {window:,}-token limit)" if window else ""
-        # The reminder sits here, at the end of the context, not only in the system prompt: a small model stopped
-        # acting on the prompt's sentence once it was 100K tokens back. update_context_hint() decided it this turn.
-        hint = f" | {used}%: consider pruning" if window and m.get("hint_turn") == m["turn"] else ""
+        # Every line ends by naming the decision, here at the end of the context and not only in the system prompt: a
+        # small model stopped acting on the prompt's sentence once it was 100K tokens back. On the turns
+        # update_context_hint() picked, it gives the reason instead; the wording is the one the model acted on.
+        threshold = int(self.cfg.get("context_hint_percent") or 25)
+        cue = (f"context over {threshold}%: pruning would help you stay more focused and do better work"
+               if window and m.get("hint_turn") == m["turn"] else "decide whether your context needs pruning or reorganizing")
         return (f"[harness] turn {m['turn']} | context {tokens:,} tokens{share} | total in {m['input_tokens']:,} "
                 f"(cached {m['cached_tokens']:,}) out {m['output_tokens']:,}{cost} | "
-                f"{(now() - m['t0']) / 60:.1f} min elapsed{hint}")
+                f"{(now() - m['t0']) / 60:.1f} min elapsed | {cue}")
 
     def finish(self, status: str, summary: str) -> None:
         self.meta["status"] = status

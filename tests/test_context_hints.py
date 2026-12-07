@@ -1,4 +1,4 @@
-"""The sparse reminder to consider pruning at the end of the status line, and the off-by-default experiment that masks
+"""The sparse reminder that pruning would help at the end of the status line, and the off-by-default experiment that masks
 old tool output before each request."""
 from __future__ import annotations
 
@@ -39,30 +39,34 @@ def turn(agent, tokens):
     return line
 
 
+CUE = " min elapsed | decide whether your context needs pruning or reorganizing"
+
+
 def hinted(line):
-    return line.endswith("%: consider pruning")
+    return line.endswith("%: pruning would help you stay more focused and do better work")
 
 
 # ---- the reminder ----------------------------------------------------------------------------------------------- #
-def test_below_the_threshold_the_status_line_is_plain(tmp_path):
+def test_below_the_threshold_the_status_line_names_the_decision(tmp_path):
     _, agent = agent_at(tmp_path)
     line = turn(agent, 65_000)
     assert line.startswith("[harness] turn 1 | context 65,000 tokens (24% of the 262,144-token limit) | total in ")
-    assert line.endswith(" min elapsed")
+    assert line.endswith(CUE)
 
 
 def test_the_first_reminder_comes_at_the_crossing(tmp_path):
     h, agent = agent_at(tmp_path)
     assert not hinted(turn(agent, 60_000))
     line = turn(agent, 70_000)
-    assert line.endswith(" min elapsed | 26%: consider pruning")
+    assert line.endswith(" min elapsed | context over 25%: pruning would help you stay more focused and do better work")
     assert [(r["turn"], r["context_tokens"], r["percent"]) for r in journal(h, "context_hint")] == [(2, 70_000, 26)]
 
 
 def test_a_second_reminder_needs_both_growth_and_turns(tmp_path):
     h, agent = agent_at(tmp_path)
     assert hinted(turn(agent, 70_000))           # turn 1
-    assert not hinted(turn(agent, 80_000))       # +10K, but 1 turn
+    between = turn(agent, 80_000)                # +10K, but 1 turn
+    assert not hinted(between) and between.endswith(CUE)     # past the threshold, between reminders: the usual ending
     assert not hinted(turn(agent, 74_000))       # 2 turns, but +4K
     assert hinted(turn(agent, 75_000))           # +5K and 3 turns
     assert not hinted(turn(agent, 90_000))       # +15K, 1 turn since the last
@@ -101,7 +105,7 @@ def test_the_spacing_survives_a_restart(tmp_path):
 def test_no_reminder_without_a_window(tmp_path):
     h, agent = agent_at(tmp_path, context_window=None)
     line = turn(agent, 200_000)
-    assert "context 200,000 tokens | total in " in line and line.endswith(" min elapsed")
+    assert "context 200,000 tokens | total in " in line and line.endswith(CUE)
     assert not (h / "log" / "journal.jsonl").exists() or not journal(h, "context_hint")
 
 
@@ -114,9 +118,9 @@ def test_a_run_writes_the_reminder_once_per_reminded_turn(tmp_path):
         srv.close()
     status = [t for t in developer_texts(transcript(h)) if t.startswith("[harness] turn")]
     assert [hinted(t) for t in status] == [True, False, False]
-    assert status[0].endswith(" | 50%: consider pruning")
+    assert status[0].endswith(" | context over 25%: pruning would help you stay more focused and do better work")
     assert [r["turn"] for r in journal(h, "context_hint")] == [1]
-    assert "consider pruning" in (h / "log" / "harness.log").read_text()
+    assert "pruning would help" in (h / "log" / "harness.log").read_text()
 
 
 @pytest.mark.parametrize("key", ["context_hint_tokens", "context_hint_turns", "context_mask_keep_tokens"])

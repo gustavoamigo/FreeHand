@@ -20,7 +20,8 @@ def test_the_model_sees_the_window_in_its_status_line(tmp_path):
         srv.close()
     status = [t for t in developer_texts(transcript(h)) if "[harness] turn 1" in t][0]
     assert "context 1,000 tokens (0% of the 500,000-token limit) |" in status
-    assert status.endswith(" min elapsed")                  # below the hint threshold: no reminder
+    # below the hint threshold: the usual ending, not the reminder
+    assert status.endswith(" min elapsed | decide whether your context needs pruning or reorganizing")
 
 
 def test_benchmark_sessions_without_a_window_keep_the_old_status_line(tmp_path):
@@ -109,12 +110,13 @@ def status_lines(tmp_path, tokens, **config):
     return lines
 
 
-def test_from_a_quarter_of_the_window_the_status_line_reminds_to_consider_pruning(tmp_path):
+def test_from_a_quarter_of_the_window_the_status_line_says_pruning_would_help(tmp_path):
     lines = status_lines(tmp_path, (65_000, 65_536))
     assert "context 65,000 tokens (24% of the 262,144-token limit)" in lines[65_000]
-    assert lines[65_000].endswith(" min elapsed")
+    assert lines[65_000].endswith(" min elapsed | decide whether your context needs pruning or reorganizing")
     assert "(25% of the 262,144-token limit)" in lines[65_536]
-    assert lines[65_536].endswith(" min elapsed | 25%: consider pruning")
+    assert lines[65_536].endswith(" min elapsed | context over 25%: pruning would help you stay more focused and do "
+                                  "better work")
     assert "(99% of the 262,144-token limit)" in status_lines(tmp_path / "b", (261_000,))[261_000]   # rounded down
 
 
@@ -122,7 +124,8 @@ def test_from_a_quarter_of_the_window_the_status_line_reminds_to_consider_prunin
                                                        (100, 300_000, False)])
 def test_the_hint_threshold_is_a_setting_and_100_turns_it_off(tmp_path, percent, tokens, hinted):
     line = status_lines(tmp_path, (tokens,), context_hint_percent=percent)[tokens]
-    assert line.endswith("%: consider pruning") == hinted
+    assert line.endswith(f"context over {percent}%: pruning would help you stay more focused and do better work") == hinted
+    assert hinted or line.endswith(" | decide whether your context needs pruning or reorganizing")
 
 
 @pytest.mark.parametrize("value", [0, 101, 2.5, "25", True])

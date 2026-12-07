@@ -24,10 +24,10 @@
 > - **Images:** an image the model adds to `transcript.json` is stored as its bytes and placed after the turn that
 >   added it, and a path put in the wrong field is still read. The prompt shows the exact image part for the API.
 > - **Context:** the status line shows how full the context is, e.g. `context 130,437 tokens (49% of the
->   262,144-token limit)`. From 25% of the window it ends with a short `49%: consider pruning` reminder, then again
+>   262,144-token limit)`, and ends by asking the model to decide whether its context needs pruning or reorganizing.
+>   From 25% of the window it says instead that pruning would help, at the first crossing and then again
 >   only once the context has grown by 5K tokens and 2 turns have passed since the last one
->   ([settings](docs/config.md#context-reminders-and-masking-a-sessions-configjson)). The prompt says why good
->   context management helps. `context_mask_every_turn`, off by default, is an experiment setting in which the
+>   ([settings](docs/config.md#context-reminders-and-masking-a-sessions-configjson)). `context_mask_every_turn`, off by default, is an experiment setting in which the
 >   harness masks old tool output itself.
 
 <!-- agentopt-series-line:start -->
