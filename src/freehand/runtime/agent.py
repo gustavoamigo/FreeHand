@@ -469,17 +469,27 @@ def _masked(content: Any, stub: str) -> Any:
         isinstance(p, dict) and p.get("type") in ("text", "input_text", "output_text"))]
 
 
+def _model_output(item: dict[str, Any]) -> bool:
+    """Whether the model wrote this item: an assistant message (all three formats), or a Responses output item such
+    as reasoning or a function_call (a result is a *_call_output, never a *_call)."""
+    kind = str(item.get("type") or "")
+    return item.get("role") == "assistant" or kind == "reasoning" or kind.endswith("_call")
+
+
 def mask_tool_results(items: list[dict[str, Any]], keep_tokens: int) -> dict[str, Any] | None:
     """Replace long tool results that lie entirely before the newest *keep_tokens* of the transcript with a one-line
     stub, in place. Tokens are estimated from characters (compaction.estimate), item by item from the end; an item is
-    old once the items after it already hold keep_tokens. Only the result's content changes, so every call keeps its
-    result. Returns what changed (for the journal), or None."""
+    old once the items after it already hold keep_tokens. Only results the model has already answered, those before
+    its newest output, are candidates: the results of the calls it just made, however large, reach it whole once.
+    Only the result's content changes, so every call keeps its result. Returns what changed (for the journal), or
+    None."""
+    answered = max((i for i, item in enumerate(items) if _model_output(item)), default=0)
     after = [0] * (len(items) + 1)       # estimated tokens of items[i:]
     for i in range(len(items) - 1, -1, -1):
         after[i] = after[i + 1] + _compaction.estimate(items[i])
     count = before = now_chars = 0
     first = None
-    for i, item in enumerate(items):
+    for i, item in enumerate(items[:answered]):
         if after[i + 1] < keep_tokens:
             break
         if item.get("type") == "function_call_output":                       # Responses
@@ -1815,7 +1825,9 @@ class Agent:
         tokens, window, used = self.context_share()
         if not window:
             return False
-        if used < int(self.cfg.get("context_hint_percent") or 25):
+        threshold = int(self.cfg.get("context_hint_percent") or 25)
+        # 100 means never: a context_window set below the model's real one can put the context past 100%.
+        if used < threshold or threshold >= 100:
             # Below the threshold (the model pruned): the next crossing reminds again.
             m["hint_tokens"] = m["hint_turn"] = None
             return False

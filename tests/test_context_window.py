@@ -118,7 +118,8 @@ def test_from_a_quarter_of_the_window_the_status_line_reminds_to_consider_prunin
     assert "(99% of the 262,144-token limit)" in status_lines(tmp_path / "b", (261_000,))[261_000]   # rounded down
 
 
-@pytest.mark.parametrize("percent,tokens,hinted", [(50, 130_000, False), (50, 131_072, True), (100, 261_000, False)])
+@pytest.mark.parametrize("percent,tokens,hinted", [(50, 130_000, False), (50, 131_072, True), (100, 261_000, False),
+                                                       (100, 300_000, False)])
 def test_the_hint_threshold_is_a_setting_and_100_turns_it_off(tmp_path, percent, tokens, hinted):
     line = status_lines(tmp_path, (tokens,), context_hint_percent=percent)[tokens]
     assert line.endswith("%: consider pruning") == hinted

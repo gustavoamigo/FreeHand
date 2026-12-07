@@ -3,10 +3,12 @@ old tool output before each request."""
 from __future__ import annotations
 
 import importlib
+import importlib.util
 import json
 import logging
 import sys
 import types
+from pathlib import Path
 
 import pytest
 
@@ -217,6 +219,56 @@ def test_masking_messages_items(tmp_path):
     assert mod.mask_tool_results(items, 400) is None
 
 
+
+@pytest.mark.parametrize("fmt", ["responses", "chat", "messages"])
+def test_the_results_of_the_calls_just_made_are_never_masked(tmp_path, fmt):
+    # Two ~10K-token outputs from one turn, then a large note: none of it has reached the model yet. Once the model
+    # has replied to them they are masked like any old output.
+    mod = load_runtime(tmp_path / "s")
+    big = "head\n" + "x" * 40_000
+    note = "[harness] note " + "n" * 40_000
+    if fmt == "responses":
+        items = [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "task"}]},
+                 {"type": "reasoning", "id": "r1", "summary": []},
+                 {"type": "function_call", "call_id": "c1", "name": "bash", "arguments": "{}"},
+                 {"type": "function_call", "call_id": "c2", "name": "bash", "arguments": "{}"},
+                 {"type": "function_call_output", "call_id": "c1", "output": big},
+                 {"type": "function_call_output", "call_id": "c2", "output": big},
+                 {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": note}]}]
+        reply = [{"type": "function_call", "call_id": "c3", "name": "bash", "arguments": "{}"},
+                 {"type": "function_call_output", "call_id": "c3", "output": "short"}]
+    elif fmt == "chat":
+        items = [{"role": "user", "content": "task"},
+                 {"role": "assistant", "content": None, "tool_calls": [
+                     {"id": c, "type": "function", "function": {"name": "bash", "arguments": "{}"}}
+                     for c in ("c1", "c2")]},
+                 {"role": "tool", "tool_call_id": "c1", "content": big},
+                 {"role": "tool", "tool_call_id": "c2", "content": big},
+                 {"role": "user", "content": note}]
+        reply = [{"role": "assistant", "content": "next"}, {"role": "user", "content": "go on"}]
+    else:
+        items = [{"role": "user", "content": [{"type": "text", "text": "task"}]},
+                 {"role": "assistant", "content": [{"type": "tool_use", "id": c, "name": "bash", "input": {}}
+                                                   for c in ("c1", "c2")]},
+                 # one user item per result, as the Messages provider's tool_result() makes them
+                 {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c1", "content": big}]},
+                 {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c2", "content": big}]},
+                 {"role": "user", "content": [{"type": "text", "text": note}]}]
+        reply = [{"role": "assistant", "content": [{"type": "text", "text": "next"}]},
+                 {"role": "user", "content": [{"type": "text", "text": "go on"}]}]
+    before = json.dumps(items)
+    assert mod.mask_tool_results(items, 8000) is None and json.dumps(items) == before
+    items += reply
+    done = mod.mask_tool_results(items, 0)
+    assert done["masked"] == 2 and "head]" in json.dumps(items) and "x" * 1000 not in json.dumps(items)
+
+
+def test_without_a_reply_from_the_model_nothing_is_masked(tmp_path):
+    mod = load_runtime(tmp_path / "s")
+    items = [{"type": "function_call_output", "call_id": "c1", "output": LONG}]
+    assert mod.mask_tool_results(items, 0) is None
+
+
 def masked_run(tmp_path, **config):
     long = "python3 -c \"print('head of output'); print('x' * 2000)\""
     srv = FakeResponses([[call("bash", 1, command=long)], [call("bash", 2, command="echo short")],
@@ -263,8 +315,12 @@ def test_the_harbor_adapter_takes_the_four_settings(monkeypatch):
                          ("harbor.models.agent.context", "AgentContext")):
         if not hasattr(sys.modules[module], attr):
             monkeypatch.setattr(sys.modules[module], attr, type(attr, (), {}), raising=False)
-    monkeypatch.delitem(sys.modules, "freehand.integrations.harbor", raising=False)
-    adapter = importlib.import_module("freehand.integrations.harbor")
+    # Loaded under a private name and kept out of sys.modules: a stub-based freehand.integrations.harbor left behind
+    # would be what a later test gets where the real harbor is installed.
+    path = Path(importlib.import_module("freehand.integrations").__file__).parent / "harbor.py"
+    spec = importlib.util.spec_from_file_location("_harbor_adapter_on_stubs", path)
+    adapter = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(adapter)
     agent = object.__new__(adapter.FreehandAgent)
     agent.model_name = "gw/fake"
     agent.logger = logging.getLogger("test")

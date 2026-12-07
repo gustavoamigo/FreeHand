@@ -338,8 +338,10 @@ falling below the threshold starts over, and the next crossing reminds at once. 
 `context_mask_every_turn` is an experiment setting, off by default, that decides something for the model: before
 every request the harness replaces each tool result longer than 400 characters that lies entirely before the newest
 `context_mask_keep_tokens` of the transcript (estimated at four characters a token) with
-`[harness: output masked to save context: <its first line>]`. Tool calls and their pairing are kept, and
-`transcript.json` is saved with the stubs, so it is what is sent. Each masking is a `context_mask` journal entry.
+`[harness: output masked to save context: <its first line>]`. Only results the model has already answered, those
+before its newest reply, are masked: the output of the calls it just made reaches it whole, however large. Tool calls
+and their pairing are kept, and `transcript.json` is saved with the stubs, so it is what is sent. Each masking is a
+`context_mask` journal entry.
 
 | Key | Values | Default | Meaning |
 |---|---|---|---|
