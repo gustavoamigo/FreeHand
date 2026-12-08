@@ -328,10 +328,9 @@ tool description, or status-line format is changed by this setting.
 ### Context reminders and masking (a session's `config.json`)
 
 The status line after each turn shows the context size and, when the window is known, how much of it is used:
-`context 70,000 tokens (26% of the 262,144-token limit)`. Every line ends with
-`| decide whether your context needs pruning or reorganizing`; from `context_hint_percent` of the window it ends
-instead with `| context over 25%: pruning would help you stay more focused and do better work`, on some turns only.
-That reminder comes at the first turn past the threshold, then again only once the
+`context 70,000 tokens (26% of the 262,144-token limit)`. From `context_hint_percent` of the window it ends, on some turns only, with
+`| context over 25%: pruning would help you stay more focused and do better work`.
+That note comes at the first turn past the threshold, then again only once the
 context has grown by `context_hint_tokens` **and** `context_hint_turns` turns have passed since the last one. Growth
 counts from the smallest context since that reminder, so a partial prune is not counted as room to grow back into;
 falling below the threshold starts over, and the next crossing reminds at once. The spacing is kept in the session's

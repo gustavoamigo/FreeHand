@@ -39,7 +39,7 @@ def turn(agent, tokens):
     return line
 
 
-CUE = " min elapsed | decide whether your context needs pruning or reorganizing"
+PLAIN = " min elapsed"
 
 
 def hinted(line):
@@ -47,11 +47,11 @@ def hinted(line):
 
 
 # ---- the reminder ----------------------------------------------------------------------------------------------- #
-def test_below_the_threshold_the_status_line_names_the_decision(tmp_path):
+def test_below_the_threshold_the_status_line_is_plain(tmp_path):
     _, agent = agent_at(tmp_path)
     line = turn(agent, 65_000)
     assert line.startswith("[harness] turn 1 | context 65,000 tokens (24% of the 262,144-token limit) | total in ")
-    assert line.endswith(CUE)
+    assert line.endswith(PLAIN)
 
 
 def test_the_first_reminder_comes_at_the_crossing(tmp_path):
@@ -66,7 +66,7 @@ def test_a_second_reminder_needs_both_growth_and_turns(tmp_path):
     h, agent = agent_at(tmp_path)
     assert hinted(turn(agent, 70_000))           # turn 1
     between = turn(agent, 80_000)                # +10K, but 1 turn
-    assert not hinted(between) and between.endswith(CUE)     # past the threshold, between reminders: the usual ending
+    assert not hinted(between) and between.endswith(PLAIN)   # past the threshold, between notes: nothing added
     assert not hinted(turn(agent, 74_000))       # 2 turns, but +4K
     assert hinted(turn(agent, 75_000))           # +5K and 3 turns
     assert not hinted(turn(agent, 90_000))       # +15K, 1 turn since the last
@@ -105,7 +105,7 @@ def test_the_spacing_survives_a_restart(tmp_path):
 def test_no_reminder_without_a_window(tmp_path):
     h, agent = agent_at(tmp_path, context_window=None)
     line = turn(agent, 200_000)
-    assert "context 200,000 tokens | total in " in line and line.endswith(CUE)
+    assert "context 200,000 tokens | total in " in line and line.endswith(PLAIN)
     assert not (h / "log" / "journal.jsonl").exists() or not journal(h, "context_hint")
 
 

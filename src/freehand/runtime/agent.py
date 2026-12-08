@@ -1818,7 +1818,7 @@ class Agent:
 
     def update_context_hint(self) -> bool:
         """Once per turn: whether this turn's status line ends with the reason to prune ("context over 25%: pruning
-        would help ...") instead of its usual ending. Shown on every line it is a fixed part of the line, easy to stop
+        would help ..."). Shown on every line it is a fixed part of the line, easy to stop
         reading; so it comes past context_hint_percent and then again only once the context has grown by
         context_hint_tokens AND context_hint_turns turns have passed. The state lives in meta so a restarted harness
         keeps the spacing."""
@@ -1850,15 +1850,15 @@ class Agent:
         cost = f" | ${m['cost_usd']:.2f}" if m.get("cost_known", True) else ""
         tokens, window, used = self.context_share()
         share = f" ({used}% of the {window:,}-token limit)" if window else ""
-        # Every line ends by naming the decision, here at the end of the context and not only in the system prompt: a
-        # small model stopped acting on the prompt's sentence once it was 100K tokens back. On the turns
-        # update_context_hint() picked, it gives the reason instead; the wording is the one the model acted on.
+        # The note sits here, at the end of the context, not only in the system prompt: a small model stopped acting
+        # on the prompt's sentence once it was 100K tokens back. It is on the turns update_context_hint() picked and
+        # on no others; the wording is the one the model acted on.
         threshold = int(self.cfg.get("context_hint_percent") or 25)
-        cue = (f"context over {threshold}%: pruning would help you stay more focused and do better work"
-               if window and m.get("hint_turn") == m["turn"] else "decide whether your context needs pruning or reorganizing")
+        note = (f" | context over {threshold}%: pruning would help you stay more focused and do better work"
+                if window and m.get("hint_turn") == m["turn"] else "")
         return (f"[harness] turn {m['turn']} | context {tokens:,} tokens{share} | total in {m['input_tokens']:,} "
                 f"(cached {m['cached_tokens']:,}) out {m['output_tokens']:,}{cost} | "
-                f"{(now() - m['t0']) / 60:.1f} min elapsed | {cue}")
+                f"{(now() - m['t0']) / 60:.1f} min elapsed{note}")
 
     def finish(self, status: str, summary: str) -> None:
         self.meta["status"] = status
