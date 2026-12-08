@@ -328,13 +328,13 @@ tool description, or status-line format is changed by this setting.
 ### Context reminders and masking (a session's `config.json`)
 
 The status line after each turn shows the context size and, when the window is known, how much of it is used:
-`context 70,000 tokens (26% of the 262,144-token limit)`. From `context_hint_percent` of the window it ends, on some turns only, with
-`| context over 25%: pruning would help you stay more focused and do better work`.
-That note comes at the first turn past the threshold, then again only once the
-context has grown by `context_hint_tokens` **and** `context_hint_turns` turns have passed since the last one. Growth
-counts from the smallest context since that reminder, so a partial prune is not counted as room to grow back into;
-falling below the threshold starts over, and the next crossing reminds at once. The spacing is kept in the session's
-`meta.json`, so it survives a restart, and each reminder is a `context_hint` entry in `log/journal.jsonl`.
+`context 70,000 tokens (26% of the 262,144-token limit)`. On the turn the context passes a mark it ends with a note that names the mark:
+`| context over 25%: pruning would help you stay more focused and do better work`. The first mark is
+`context_hint_percent` of the window; the next ones follow every `context_hint_step` percent (25, 30, 35, ...). A turn
+that passes several marks gets one note, naming the highest. Lines between marks end after the elapsed time. After a
+prune the marks above the new size are new again, and falling below the first mark starts over. The last mark is
+kept in the session's `meta.json`, so it survives a restart, and each note is a `context_hint` entry in
+`log/journal.jsonl`.
 
 `context_mask_every_turn` is an experiment setting, off by default, that decides something for the model: before
 every request the harness replaces each tool result longer than 400 characters that lies entirely before the newest
@@ -346,9 +346,8 @@ and their pairing are kept, and `transcript.json` is saved with the stubs, so it
 
 | Key | Values | Default | Meaning |
 |---|---|---|---|
-| `context_hint_percent` | 1–100 | `25` | share of the window from which the reminder can come; `100` = never |
-| `context_hint_tokens` | integer ≥ 0 | `5000` | growth since the last reminder needed for the next |
-| `context_hint_turns` | integer ≥ 0 | `2` | turns since the last reminder needed for the next |
+| `context_hint_percent` | 1–100 | `25` | share of the window at which the first note comes; `100` = never |
+| `context_hint_step` | 1–100 | `5` | percent of the window between one note and the next |
 | `context_mask_every_turn` | `true`/`false` | `false` | mask old long tool results before every request |
 | `context_mask_keep_tokens` | integer ≥ 0 | `8000` | the newest tokens of the transcript that masking leaves alone |
 

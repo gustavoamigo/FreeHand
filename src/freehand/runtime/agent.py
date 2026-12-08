@@ -218,8 +218,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "pricing_per_token": None,
     "context_window": None,
     "context_hint_percent": 25,
-    "context_hint_tokens": 5000,
-    "context_hint_turns": 2,
+    "context_hint_step": 5,
     "context_mask_every_turn": False,
     "context_mask_keep_tokens": 8000,
     "shell_environment_policy": None,
@@ -264,9 +263,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "context_window": "the model's context window in tokens, shown to you in the status line; null = not shown",
         "context_hint_percent": ("from this share of the context window on, the status line may end by saying that "
                                  "pruning would help; 100 = never"),
-        "context_hint_tokens": ("a later reminder needs the context to have grown by this many tokens since the last "
-                                "one (and context_hint_turns turns to have passed)"),
-        "context_hint_turns": "a later reminder needs this many turns since the last one (and context_hint_tokens)",
+        "context_hint_step": ("after the first, the status line says so again each time the context passes another "
+                              "step of this many percent of the window (25, 30, 35, ... with 5)"),
         "context_mask_every_turn": ("experiment: before every request, replace long tool results older than the newest "
                                     "context_mask_keep_tokens with a one-line stub; false = never"),
         "context_mask_keep_tokens": "context_mask_every_turn: the newest tokens of the transcript left as they are",
@@ -1091,10 +1089,12 @@ class Agent:
             hint = data.get("context_hint_percent", 25)
             if type(hint) is not int or not 1 <= hint <= 100:
                 raise ValueError("context_hint_percent must be a whole number from 1 to 100")
-            for key in ("context_hint_tokens", "context_hint_turns", "context_mask_keep_tokens"):
-                value = data.get(key, 0)
-                if type(value) is not int or value < 0:
-                    raise ValueError(f"{key} must be a whole number of 0 or more")
+            step = data.get("context_hint_step", 5)
+            if type(step) is not int or not 1 <= step <= 100:
+                raise ValueError("context_hint_step must be a whole number from 1 to 100")
+            value = data.get("context_mask_keep_tokens", 0)
+            if type(value) is not int or value < 0:
+                raise ValueError("context_mask_keep_tokens must be a whole number of 0 or more")
             if "context_mask_every_turn" in data and type(data["context_mask_every_turn"]) is not bool:
                 raise ValueError("context_mask_every_turn must be true or false")
         except Exception as exc:  # noqa: BLE001
@@ -1817,11 +1817,10 @@ class Agent:
         return tokens, window, (100 * tokens // window if window else 0)
 
     def update_context_hint(self) -> bool:
-        """Once per turn: whether this turn's status line ends with the reason to prune ("context over 25%: pruning
-        would help ..."). Shown on every line it is a fixed part of the line, easy to stop
-        reading; so it comes past context_hint_percent and then again only once the context has grown by
-        context_hint_tokens AND context_hint_turns turns have passed. The state lives in meta so a restarted harness
-        keeps the spacing."""
+        """Once per turn: whether this turn's status line ends with the note that pruning would help. Shown on every
+        line it is a fixed part of the line, easy to stop reading; so it comes only on the turn the context passes a
+        mark: context_hint_percent first, then every context_hint_step percent after it (25, 30, 35, ...), and it
+        names the mark. The last mark lives in meta so a restarted harness does not repeat it."""
         m = self.meta
         tokens, window, used = self.context_share()
         if not window:
@@ -1829,20 +1828,18 @@ class Agent:
         threshold = int(self.cfg.get("context_hint_percent") or 25)
         # 100 means never: a context_window set below the model's real one can put the context past 100%.
         if used < threshold or threshold >= 100:
-            # Below the threshold (the model pruned): the next crossing reminds again.
-            m["hint_tokens"] = m["hint_turn"] = None
+            # Below the threshold (the model pruned): the next crossing is a new mark again.
+            m["hint_mark"] = m["hint_turn"] = None
             return False
-        last = m.get("hint_turn")
-        if last is not None:
-            # Growth is measured from the smallest context since the last reminder, so a partial prune that stays
-            # above the threshold does not count the pruned tokens as room to grow back into.
-            base = min(int(m.get("hint_tokens") or 0), tokens)
-            m["hint_tokens"] = base
-            if (tokens - base < int(self.cfg.get("context_hint_tokens", 5000))
-                    or m["turn"] - int(last) < int(self.cfg.get("context_hint_turns", 2))):
-                return False
-        m["hint_tokens"], m["hint_turn"] = tokens, m["turn"]
-        self.journal("context_hint", context_tokens=tokens, percent=used)
+        step = int(self.cfg.get("context_hint_step") or 5)
+        mark = threshold + (used - threshold) // step * step
+        last = m.get("hint_mark")
+        if last is not None and mark <= int(last):
+            # No new mark. After a prune that stays past the threshold the marks above the new size are new again.
+            m["hint_mark"] = mark
+            return False
+        m["hint_mark"], m["hint_turn"] = mark, m["turn"]
+        self.journal("context_hint", context_tokens=tokens, percent=used, mark=mark)
         return True
 
     def status_line(self) -> str:
@@ -1853,8 +1850,7 @@ class Agent:
         # The note sits here, at the end of the context, not only in the system prompt: a small model stopped acting
         # on the prompt's sentence once it was 100K tokens back. It is on the turns update_context_hint() picked and
         # on no others; the wording is the one the model acted on.
-        threshold = int(self.cfg.get("context_hint_percent") or 25)
-        note = (f" | context over {threshold}%: pruning would help you stay more focused and do better work"
+        note = (f" | context over {m.get('hint_mark')}%: pruning would help you stay more focused and do better work"
                 if window and m.get("hint_turn") == m["turn"] else "")
         return (f"[harness] turn {m['turn']} | context {tokens:,} tokens{share} | total in {m['input_tokens']:,} "
                 f"(cached {m['cached_tokens']:,}) out {m['output_tokens']:,}{cost} | "

@@ -25,8 +25,8 @@
 >   added it, and a path put in the wrong field is still read. The prompt shows the exact image part for the API.
 > - **Context:** the status line shows how full the context is, e.g. `context 130,437 tokens (49% of the
 >   262,144-token limit)`.
->   From 25% of the window it ends with a note that pruning would help, at the first crossing and then again
->   only once the context has grown by 5K tokens and 2 turns have passed since the last one
+>   On the turn the context passes 25% of the window, and again at 30%, 35% and so on, it ends with a note that
+>   names the mark and says pruning would help
 >   ([settings](docs/config.md#context-reminders-and-masking-a-sessions-configjson)). `context_mask_every_turn`, off by default, is an experiment setting in which the
 >   harness masks old tool output itself.
 

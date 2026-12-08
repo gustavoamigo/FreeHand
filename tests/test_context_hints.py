@@ -62,44 +62,57 @@ def test_the_first_reminder_comes_at_the_crossing(tmp_path):
     assert [(r["turn"], r["context_tokens"], r["percent"]) for r in journal(h, "context_hint")] == [(2, 70_000, 26)]
 
 
-def test_a_second_reminder_needs_both_growth_and_turns(tmp_path):
-    h, agent = agent_at(tmp_path)
-    assert hinted(turn(agent, 70_000))           # turn 1
-    between = turn(agent, 80_000)                # +10K, but 1 turn
-    assert not hinted(between) and between.endswith(PLAIN)   # past the threshold, between notes: nothing added
-    assert not hinted(turn(agent, 74_000))       # 2 turns, but +4K
-    assert hinted(turn(agent, 75_000))           # +5K and 3 turns
-    assert not hinted(turn(agent, 90_000))       # +15K, 1 turn since the last
-    assert [r["turn"] for r in journal(h, "context_hint")] == [1, 4]
+def note_mark(line):
+    """The mark a status line's note names, or None for a line without the note."""
+    tail = line.rsplit(" | ", 1)[-1]
+    return int(tail.split("%")[0].removeprefix("context over ")) if hinted(line) else None
 
 
-def test_both_spacings_are_settings(tmp_path):
-    _, agent = agent_at(tmp_path, context_hint_tokens=0, context_hint_turns=1)
-    assert [hinted(turn(agent, 70_000)) for _ in range(3)] == [True, True, True]
+def test_the_note_comes_back_at_each_mark_and_names_it(tmp_path):
+    h, agent = agent_at(tmp_path)                # marks: 25% = 65,536  30% = 78,644  35% = 91,751  40% = 104,858
+    sizes = [70_000, 74_000, 78_000, 79_000, 85_000, 91_000, 92_000, 100_000]
+    assert [note_mark(turn(agent, n)) for n in sizes] == [25, None, None, 30, None, None, 35, None]
+    between = agent.status_line()
+    assert between.endswith(PLAIN)               # past the threshold, between marks: nothing added
+    assert [(r["turn"], r["mark"]) for r in journal(h, "context_hint")] == [(1, 25), (4, 30), (7, 35)]
 
 
-def test_falling_below_the_threshold_resets_the_reminder(tmp_path):
+def test_a_jump_over_two_marks_gives_one_note_naming_the_highest(tmp_path):
     _, agent = agent_at(tmp_path)
-    assert hinted(turn(agent, 70_000))
-    assert not hinted(turn(agent, 40_000))       # pruned
-    assert hinted(turn(agent, 66_000))           # crossing again: reminded at once, without +5K or 2 turns
+    assert note_mark(turn(agent, 70_000)) == 25
+    assert note_mark(turn(agent, 108_000)) == 40     # 41%: past 30, 35 and 40 in one turn
+    assert note_mark(turn(agent, 112_000)) is None
 
 
-def test_growth_counts_from_the_smaller_context_after_a_partial_prune(tmp_path):
+def test_the_step_is_a_setting(tmp_path):
+    _, agent = agent_at(tmp_path, context_hint_step=10)
+    sizes = [70_000, 80_000, 92_000, 93_000, 118_000]      # 26%, 30%, 35%, 35%, 45%
+    assert [note_mark(turn(agent, n)) for n in sizes] == [25, None, 35, None, 45]
+
+
+def test_falling_below_the_threshold_starts_over(tmp_path):
     _, agent = agent_at(tmp_path)
-    assert hinted(turn(agent, 100_000))
-    assert not hinted(turn(agent, 70_000))       # pruned, still above 25%
-    assert hinted(turn(agent, 75_000))           # +5K from 70K, 2 turns since the last
+    assert note_mark(turn(agent, 110_000)) == 40
+    assert note_mark(turn(agent, 40_000)) is None    # pruned
+    assert note_mark(turn(agent, 66_000)) == 25      # crossing again
 
 
-def test_the_spacing_survives_a_restart(tmp_path):
+def test_after_a_prune_that_stays_past_the_threshold_the_marks_above_are_new_again(tmp_path):
+    _, agent = agent_at(tmp_path)
+    assert note_mark(turn(agent, 110_000)) == 40
+    assert note_mark(turn(agent, 82_000)) is None    # pruned to 31%
+    assert note_mark(turn(agent, 85_000)) is None    # 32%: no mark passed
+    assert note_mark(turn(agent, 92_000)) == 35      # the 35% mark, noted once before, is new again
+
+
+def test_the_last_mark_survives_a_restart(tmp_path):
     h, agent = agent_at(tmp_path)
-    assert hinted(turn(agent, 70_000))
+    assert note_mark(turn(agent, 70_000)) == 25
     agent.save_meta()
     again = load_runtime(h).Agent(h)
     again.start()
-    assert not hinted(turn(again, 80_000))       # 1 turn since the reminder before the restart
-    assert hinted(turn(again, 80_000))
+    assert note_mark(turn(again, 75_000)) is None    # still at the mark noted before the restart
+    assert note_mark(turn(again, 80_000)) == 30
 
 
 def test_no_reminder_without_a_window(tmp_path):
@@ -118,16 +131,21 @@ def test_a_run_writes_the_reminder_once_per_reminded_turn(tmp_path):
         srv.close()
     status = [t for t in developer_texts(transcript(h)) if t.startswith("[harness] turn")]
     assert [hinted(t) for t in status] == [True, False, False]
-    assert status[0].endswith(" | context over 25%: pruning would help you stay more focused and do better work")
+    assert status[0].endswith(" | context over 50%: pruning would help you stay more focused and do better work")
     assert [r["turn"] for r in journal(h, "context_hint")] == [1]
     assert "pruning would help" in (h / "log" / "harness.log").read_text()
 
 
-@pytest.mark.parametrize("key", ["context_hint_tokens", "context_hint_turns", "context_mask_keep_tokens"])
 @pytest.mark.parametrize("value", [-1, 2.5, "5", True, None])
-def test_an_invalid_spacing_keeps_the_previous_settings(tmp_path, key, value):
-    _, agent = agent_at(tmp_path, **{key: value})
-    assert any(f"{key} must be a whole number of 0 or more" in n for n in agent.notes)
+def test_an_invalid_mask_size_keeps_the_previous_settings(tmp_path, value):
+    _, agent = agent_at(tmp_path, context_mask_keep_tokens=value)
+    assert any("context_mask_keep_tokens must be a whole number of 0 or more" in n for n in agent.notes)
+
+
+@pytest.mark.parametrize("value", [0, -5, 101, 2.5, "5", True, None])
+def test_an_invalid_step_keeps_the_previous_settings(tmp_path, value):
+    _, agent = agent_at(tmp_path, context_hint_step=value)
+    assert any("context_hint_step must be a whole number from 1 to 100" in n for n in agent.notes)
 
 
 def test_an_invalid_mask_switch_keeps_the_previous_settings(tmp_path):
@@ -328,12 +346,12 @@ def test_the_harbor_adapter_takes_the_four_settings(monkeypatch):
     agent = object.__new__(adapter.FreehandAgent)
     agent.model_name = "gw/fake"
     agent.logger = logging.getLogger("test")
-    agent.overrides = {"context_hint_tokens": "3000", "context_hint_turns": "4", "context_hint_percent": "30",
+    agent.overrides = {"context_hint_step": "10", "context_hint_percent": "30",
                        "context_mask_every_turn": "true", "context_mask_keep_tokens": "12000"}
     cfg = agent._config()
-    assert (cfg["context_hint_tokens"], cfg["context_hint_turns"], cfg["context_hint_percent"]) == (3000, 4, 30)
+    assert (cfg["context_hint_step"], cfg["context_hint_percent"]) == (10, 30)
     assert cfg["context_mask_every_turn"] is True and cfg["context_mask_keep_tokens"] == 12000
     agent.overrides = {}
     cfg = agent._config()
-    assert (cfg["context_hint_tokens"], cfg["context_hint_turns"]) == (5000, 2)
+    assert cfg["context_hint_step"] == 5
     assert cfg["context_mask_every_turn"] is False and cfg["context_mask_keep_tokens"] == 8000
