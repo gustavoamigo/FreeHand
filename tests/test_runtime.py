@@ -128,16 +128,14 @@ def test_prompt_names_the_real_transcript_path(tmp_path):
     sent = srv.requests[0]["instructions"]
     assert "{transcript_path}" not in sent and "{image_part}" not in sent
     assert f"Your editable context is stored in {h / 'transcript.json'}." in sent
-    # Viewing an image is its own paragraph, and shows the part: as the last sentence about the context it read as
-    # what editing is for, and "an image_url part" alone left a small model guessing the JSON.
-    assert (f"your version is what gets sent next.\n\nTo view an image, add it to {h / 'transcript.json'} as an "
-            'input_image part, like {"type": "input_image", "image_url": "/path/to/shot.png"}, in a user message; '
-            "a local file path works as the URL. You will see it on the next turn.") in sent
+    # Looking at an image is a tool, not an edit of the transcript: the edit cost a small model turns of guessing the
+    # JSON, and without the sentence above a model took editing the file for tampering.
+    assert "To view an image" not in sent and "Tools: bash, view_image." in sent
     assert "Each time it arrives, decide whether your context needs pruning or reorganizing." in sent
     assert "stay more focused" not in sent          # the reason is in the status line, past the threshold
-    assert "Tool: bash." in sent and "finish" not in sent
+    assert "finish" not in sent
     assert "When the task is done, reply without calling a tool" in sent
-    assert [t["name"] for t in srv.requests[0]["tools"]] == ["bash"]
+    assert [t["name"] for t in srv.requests[0]["tools"]] == ["bash", "view_image"]
     assert "setsid" not in json.dumps(srv.requests[0]["tools"])     # not on macOS; nohup is everywhere
 
 
@@ -499,15 +497,15 @@ def test_a_reply_cut_off_by_the_output_limit_does_not_end_the_run(tmp_path):
     assert hits == ["half a", "whole answer"] and m["status"] == "done" and m["finish_summary"] == "whole answer"
 
 
-def test_view_image_is_no_longer_a_tool(tmp_path):
-    srv = FakeResponses([[call("view_image", 1, path="img.png")], [say("ok")]])
+def test_a_tool_that_does_not_exist_is_answered_as_unknown(tmp_path):
+    srv = FakeResponses([[call("apply_patch", 1, path="img.png")], [say("ok")]])
     try:
         h = make_session(tmp_path, srv.url)
         assert load_runtime(h).Agent(h).run() == 0
     finally:
         srv.close()
     outs = [i["output"] for i in transcript(h) if i.get("type") == "function_call_output"]
-    assert outs[0] == "unknown tool view_image"
+    assert outs[0] == "unknown tool apply_patch"
 
 
 def test_image_rejected_by_the_api_is_dropped_instead_of_killing_the_run(tmp_path):

@@ -35,10 +35,10 @@ def test_anthropic_loop_sends_the_documented_request_and_keeps_thinking_verbatim
     assert body["model"] == "claude-opus-5-5" and body["max_tokens"] == 128000 and body["stream"] is True
     assert body["system"] == expected_prompt(
         h, 'an image block, like {"type": "image", "source": {"type": "url", "url": "/path/to/shot.png"}}')
-    assert "To view an image, add it to " in body["system"] and " as an image block, like {" in body["system"]
+    assert "Tools: bash, view_image." in body["system"] and "To view an image" not in body["system"]
     assert body["thinking"] == {"type": "adaptive"} and "fallbacks" not in body and "tool_choice" not in body
     assert body["output_config"] == {"effort": "high"} and body["cache_control"] == {"type": "ephemeral"}
-    assert [t["name"] for t in body["tools"]] == ["bash"]
+    assert [t["name"] for t in body["tools"]] == ["bash", "view_image"]
     bash = body["tools"][0]
     assert bash["name"] == "bash" and bash["eager_input_streaming"] is True and "command" in bash["input_schema"]["properties"]
 
@@ -570,7 +570,7 @@ def test_model_switches_a_live_session_from_gpt_to_claude_and_back(tmp_path, mon
         gpt.close()
         claude.close()
     body = claude.requests[0]
-    assert body["model"] == "claude-opus-5-5" and " as an image block, like {" in body["system"]
+    assert body["model"] == "claude-opus-5-5" and "Tools: bash, view_image." in body["system"]
     msgs = body["messages"]
     tool_use = [b for m in msgs if m["role"] == "assistant" for b in m["content"] if b.get("type") == "tool_use"]
     assert tool_use and tool_use[0]["id"] == "call_bash_1"
@@ -578,7 +578,7 @@ def test_model_switches_a_live_session_from_gpt_to_claude_and_back(tmp_path, mon
     assert '"tool_result"' in sent and "was converted to the Anthropic Messages API format" in sent
     assert "encrypted_content" not in sent and "reasoning" != msgs[0].get("type")
     back = gpt.requests[-1]
-    assert " as an input_image part, like {" in back["instructions"]
+    assert "Tools: bash, view_image." in back["instructions"]
     assert any(i.get("type") == "function_call" and i["call_id"] == "call_bash_1" for i in back["input"])
     assert "Claude here." in json.dumps(back["input"]) and "converted to the OpenAI Responses API format" in json.dumps(back["input"])
     assert json.loads((d / "config.json").read_text())["provider"] == "openai-responses"

@@ -38,8 +38,8 @@ DISPLAY_NOTE = ("\n## Displaying images\n\n"
                 "`![description](path/to/image.png)`.\n"
                 "Paths can be absolute or relative to the working directory. Images must be in the working directory, "
                 "session directory,\n"
-                "or system temporary directory. Adding an image to your transcript lets you inspect it; it does not "
-                "display it in your\nreply.\n")
+                "or system temporary directory. `view_image` lets you inspect an image; it does not display it in "
+                "your\nreply.\n")
 # Appended to the system prompt in interactive sessions only; headless runs use prompt.md unchanged.
 INTERACTIVE_NOTE = ("\nThis is an interactive session with a person. A reply without a tool call ends your turn and is "
                     "shown to them; their next message continues the session.\n")

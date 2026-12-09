@@ -342,6 +342,21 @@ def _tool_specs(user: str, profile: bool = True) -> list[dict[str, Any]]:
             "additionalProperties": False,
         },
     },
+    {
+        "type": "function",
+        "name": "view_image",
+        "description": ("Look at an image file (PNG, JPEG, WebP or GIF). The image is shown to you right after this "
+                        "call."),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string",
+                         "description": "Path to the image file, absolute or relative to the working directory."},
+            },
+            "required": ["path"],
+            "additionalProperties": False,
+        },
+    },
     ]
 
 
@@ -390,7 +405,7 @@ def image_part(data: bytes) -> dict[str, Any] | None:
             "detail": "auto"}
 
 
-REQUIRED_ARGS = {"bash": ("command",)}
+REQUIRED_ARGS = {"bash": ("command",), "view_image": ("path",)}
 NO_RESULT = "[harness] this tool call has no result: the agent process stopped before it returned"
 # The APIs' answers to a tool call without a result (Messages, Responses, Chat Completions).
 UNPAIRED = re.compile(r"`tool_use` ids were found without `tool_result` blocks|No tool output found for function call|"
@@ -1699,6 +1714,30 @@ class Agent:
     def out_path(self, k: int) -> Path:
         return self.out_dir / f"t{self.meta['turn']:03d}_c{k}.txt"
 
+    def tool_view_image(self, args: dict[str, Any], shown: list[tuple[str, dict[str, Any]]]) -> str:
+        """Read an image file for the model. The picture itself cannot ride in a tool result on every API, so it is
+        collected in *shown* and added as a message right after this turn's tool results."""
+        raw = str(args.get("path") or "")
+        path = Path(raw).expanduser()
+        if not path.is_absolute():
+            path = Path(self.cfg.get("workdir") or "/app") / path
+        try:
+            data = path.read_bytes()
+        except OSError as exc:
+            return f"view_image: cannot read {raw} ({exc.strerror or exc.__class__.__name__}); nothing is shown"
+        limit = int(self.cfg.get("image_max_bytes") or 4_000_000)
+        if len(data) > limit:
+            return (f"view_image: {raw} is {len(data):,} bytes and the limit is {limit:,}; nothing is shown. "
+                    "Save a smaller copy (lower resolution or JPEG) and view that.")
+        part = image_part(data)
+        if part is None:
+            return f"view_image: {raw} is not a PNG, JPEG, GIF or WebP image; nothing is shown"
+        size = image_size(image_payload(part))
+        shown.append((raw, part))
+        self.journal("view_image", path=str(path), **size)
+        dims = f" ({size['w']}x{size['h']})" if "w" in size else ""
+        return f"Attached: {raw}{dims}. The image follows."
+
     def tool_bash(self, args: dict[str, Any], k: int) -> str:
         gate = self.tools_gate
         while gate is not None and not gate.wait(0.2):   # no command before the snapshot it could be undone to
@@ -2074,6 +2113,7 @@ class Agent:
                 self.journal("assistant", text=reply)
             if resp.get("input_transformations"):        # Anthropic: thinking blocks the API dropped (e.g. after edits)
                 self.journal("input_transformations", entries=resp["input_transformations"])
+            shown: list[tuple[str, dict[str, Any]]] = []       # images asked for with view_image in this turn
             for k, call in enumerate(calls, 1):
                 self._check_cancel()
                 name = call.get("name")
@@ -2092,6 +2132,8 @@ class Agent:
                     try:
                         if name == "bash":
                             result = self.tool_bash(args, k)
+                        elif name == "view_image":
+                            result = self.tool_view_image(args, shown)
                         else:
                             result = f"unknown tool {name}"
                     except Cancelled:
@@ -2101,6 +2143,9 @@ class Agent:
                         self.journal("tool_error", tool=name, error=result[:3000])
                 self.items.append(self.provider.tool_result(call.get("call_id"), result))
                 self.observe("tool_end", name=name, args=args, result=result)
+            for raw, part in shown:                           # after every result of the turn: results stay together
+                self.items.append(self.provider.user([{"type": "input_text", "text": f"[harness] view_image: {raw}"},
+                                                      part]))
             self.load_transcript_if_edited(when="mid-turn")   # edited through bash during this turn: keep the edit
             self.flush_notes()                                 # so transcript.json is exactly what the next call sends
             if self.cfg.get("status_line", True):

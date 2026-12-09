@@ -21,8 +21,9 @@
 > server; upstream Freehand is built for frontier models. They change what the model sees and have only been tried
 > with that model.
 >
-> - **Images:** an image the model adds to `transcript.json` is stored as its bytes and placed after the turn that
->   added it, and a path put in the wrong field is still read. The prompt shows the exact image part for the API.
+> - **Images:** the model looks at an image with a second tool, `view_image` (a path in, the picture shown right
+>   after the turn's results), instead of editing `transcript.json`. An image added to `transcript.json` by hand is
+>   still stored as its bytes and placed after the turn that added it.
 > - **Context:** the status line shows how full the context is, e.g. `context 130,437 tokens (49% of the
 >   262,144-token limit)`.
 >   On the turn the context passes 25% of the window, and again at 30%, 35% and so on, it ends with a note that
