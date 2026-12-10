@@ -365,11 +365,12 @@ def test_compaction_settings_defaults_validation_and_current_session(client):
     sid = create(client)
     config = {"enabled": True, "threshold_tokens": 100000, "reserve_tokens": 16384, "keep_recent_tokens": 20000,
               "model_overrides": {"anthropic/claude-opus-5-5": {"threshold_tokens": 150000}}}
-    assert not client.hub.controller(sid).agent.cfg["compaction"]["enabled"]
+    current = client.hub.controller(sid).agent.cfg["compaction"]
+    assert current["enabled"] and current["threshold_tokens"] is None      # the default: on, at the window's edge
     assert post(client, "advanced", values={"compaction": config})[0] == 200
     assert get(client, "advanced")[1]["values"]["compaction"] == config
     assert session.new_config(client.hub.cwd, interactive=True)["compaction"] == config
-    assert not client.hub.controller(sid).agent.cfg["compaction"]["enabled"]
+    assert client.hub.controller(sid).agent.cfg["compaction"]["threshold_tokens"] is None   # new defaults only
     for value in (True, {"enabled": "true"}, {"threshold_tokens": -1}, {"model_overrides": {"x": {}}}):
         assert post(client, "advanced", values={"compaction": value})[0] == 400
         assert client.request(f"/api/sessions/{sid}/config", {"key": "compaction", "value": value})[0] == 409

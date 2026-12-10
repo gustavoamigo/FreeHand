@@ -212,7 +212,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "bash_timeout_s": 120,
     "tool_output_max_chars": 40000,
     "image_max_bytes": 4000000,
-    "status_line": True,
+    "status_line": False,
     "max_turns": 1000,
     "max_cost_usd": None,
     "pricing_per_token": None,
@@ -254,7 +254,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "tool_output_max_chars": "a tool result longer than this is truncated in the middle in the transcript; "
                                  "the full text is saved under log/outputs/",
         "image_max_bytes": "largest image file attached from the person's message (pasted, dropped or named)",
-        "status_line": "append a one-line status (turn, context size, tokens, cost, elapsed) after every turn",
+        "status_line": "append a one-line status (turn, context size, tokens, cost, elapsed) after every turn; off by "
+                       "default, and the default prompt does not describe it",
         "max_turns": "maximum loop iterations per run or user message; null = unlimited",
         "max_cost_usd": "the loop stops when the accumulated cost exceeds this; null = unlimited",
         "pricing_per_token": "USD per token used for the cost shown to you: input, cached_input, output and optionally "
@@ -2148,7 +2149,7 @@ class Agent:
                                                       part]))
             self.load_transcript_if_edited(when="mid-turn")   # edited through bash during this turn: keep the edit
             self.flush_notes()                                 # so transcript.json is exactly what the next call sends
-            if self.cfg.get("status_line", True):
+            if self.cfg.get("status_line", False):
                 self.update_context_hint()
                 self.append_note(self.status_line())
             self.save_transcript()

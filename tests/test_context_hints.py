@@ -125,7 +125,7 @@ def test_no_reminder_without_a_window(tmp_path):
 def test_a_run_writes_the_reminder_once_per_reminded_turn(tmp_path):
     srv = FakeResponses([[call("bash", 1, command="true")], [call("bash", 2, command="true")], [say("ok")]])
     try:
-        h = make_session(tmp_path, srv.url, context_window=2000)       # 1,000 tokens: 50%
+        h = make_session(tmp_path, srv.url, context_window=2000, status_line=True)       # 1,000 tokens: 50%
         assert load_runtime(h).Agent(h).run() == 0
     finally:
         srv.close()

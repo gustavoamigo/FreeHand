@@ -24,12 +24,16 @@
 > - **Images:** the model looks at an image with a second tool, `view_image` (a path in, the picture shown right
 >   after the turn's results), instead of editing `transcript.json`. An image added to `transcript.json` by hand is
 >   still stored as its bytes and placed after the turn that added it.
-> - **Context:** the status line shows how full the context is, e.g. `context 130,437 tokens (49% of the
->   262,144-token limit)`.
->   On the turn the context passes 25% of the window, and again at 30%, 35% and so on, it ends with a note that
->   names the mark and says pruning would help
->   ([settings](docs/config.md#context-reminders-and-masking-a-sessions-configjson)). `context_mask_every_turn`, off by default, is an experiment setting in which the
->   harness masks old tool output itself.
+> - **Context:** the model is not asked to manage its own context. The default prompt is three short paragraphs
+>   and does not mention `transcript.json`; the status line is off; automatic compaction is on
+>   ([settings](docs/config.md#optional-context-compaction)). With this model, advice to prune was followed rarely
+>   and badly. On eight Terminal-Bench tasks, three runs each, this setup passed 22 of 24, as many as Qwen Code
+>   0.29.8, in about half the model time.
+> - **Still there, off by default:** the status line (`"status_line": true`), with a note when the context passes
+>   25% of the window and every 5% after
+>   ([settings](docs/config.md#context-reminders-and-masking-a-sessions-configjson)), and `context_mask_every_turn`,
+>   an experiment setting in which the harness masks old tool output itself. The model can still edit
+>   `transcript.json`; the default prompt no longer tells it so.
 
 <!-- agentopt-series-line:start -->
 > 🧭 **Freehand is part of the AgentOpt series**, which covers each part of an agent system: [SkillLens](https://microsoft.github.io/SkillLens/) · [SkillOpt](https://microsoft.github.io/SkillOpt/) · [Resource2Skill](https://microsoft.github.io/Resource2Skill/) · [EnvOpt](https://microsoft.github.io/EnvOpt/) · [EvalOpt](https://microsoft.github.io/EvalOpt/) · **Freehand**. See the [AgentOpt series page](https://microsoft.github.io/SkillOpt/agentopt/).
@@ -155,7 +159,7 @@ For weaker models these presets are a crutch; for frontier models they become a 
 | How long a command runs (execution) | fixed timeouts and poll intervals | the model sets each command's timeout and can run jobs detached |
 | What stays in context (memory) | automatic compaction at a fixed threshold | the model manages its own context at runtime |
 
-Automatic compaction is still available as an option and is off by default. If you prefer it, turn it on in
+Automatic compaction is on by default in this fork (upstream: off). Turn it off in
 **Settings → Context** or in `config.json`; see [docs/config.md](docs/config.md#optional-context-compaction).
 Its implementation is adapted from [pi](https://github.com/badlogic/pi-mono).
 

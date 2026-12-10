@@ -40,7 +40,7 @@ def test_requests_are_rebuilt_exactly_failures_kept_and_edits_name_what_they_cut
 
     server, url = serve(Handler)
     try:
-        h = make_session(tmp_path, url)
+        h = make_session(tmp_path, url, status_line=True)
         mod = load_runtime(h)
         mod.RETRY_DELAY_S = 0.01
         assert mod.Agent(h).run() == 0

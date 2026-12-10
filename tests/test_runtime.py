@@ -51,7 +51,7 @@ def test_loop_runs_bash_then_finishes_and_carries_reasoning(tmp_path):
         [say("hello.txt written")],
     ])
     try:
-        h = make_session(tmp_path, srv.url + "/v1")
+        h = make_session(tmp_path, srv.url + "/v1", status_line=True)
         rc = load_runtime(h).Agent(h).run()
     finally:
         srv.close()
@@ -82,7 +82,7 @@ def test_loop_runs_bash_then_finishes_and_carries_reasoning(tmp_path):
 def test_max_turns_limits_each_headless_run_after_resume(tmp_path):
     srv = FakeResponses([[call("bash", k, command="true")] for k in range(1, 5)] + [[say("done")]])
     try:
-        h = make_session(tmp_path, srv.url, max_turns=2)
+        h = make_session(tmp_path, srv.url, max_turns=2, status_line=True)
         mod = load_runtime(h)
         for total in (2, 4):
             assert mod.Agent(h).run() == 0
@@ -118,25 +118,41 @@ def test_max_turns_resets_for_each_submission_without_restarting(tmp_path):
 
 
 # ---- Freehand changes ----------------------------------------------------------------------------------------------- #
-def test_prompt_names_the_real_transcript_path(tmp_path):
-    srv = FakeResponses([[say("ok")]])
+def test_the_default_prompt_says_nothing_about_context_and_a_run_adds_no_status_line(tmp_path):
+    """This fork's default: the model is not asked to manage its context. Three short paragraphs, no status line,
+    automatic compaction on."""
+    srv = FakeResponses([[call("bash", 1, command="true")], [say("ok")]])
     try:
         h = make_session(tmp_path, srv.url)
-        assert load_runtime(h).Agent(h).run() == 0
+        mod = load_runtime(h)
+        assert mod.Agent(h).run() == 0
     finally:
         srv.close()
     sent = srv.requests[0]["instructions"]
-    assert "{transcript_path}" not in sent and "{image_part}" not in sent
-    assert f"Your editable context is stored in {h / 'transcript.json'}." in sent
-    # Looking at an image is a tool, not an edit of the transcript: the edit cost a small model turns of guessing the
-    # JSON, and without the sentence above a model took editing the file for tampering.
-    assert "To view an image" not in sent and "Tools: bash, view_image." in sent
-    assert "Each time it arrives, decide whether your context needs pruning or reorganizing." in sent
-    assert "stay more focused" not in sent          # the reason is in the status line, past the threshold
+    assert sent.strip() == expected_prompt(h).strip() and sent.count("\n\n") == 2
+    assert "your goal is to complete it as accurately as possible, giving it your best effort." in sent
+    assert "efficiently" not in sent                # with it the model finished early on its own shallow checks
+    assert "transcript" not in sent and "context" not in sent and "prun" not in sent
+    assert "Tools: bash, view_image." in sent and "To view an image" not in sent
     assert "finish" not in sent
     assert "When the task is done, reply without calling a tool" in sent
     assert [t["name"] for t in srv.requests[0]["tools"]] == ["bash", "view_image"]
     assert "setsid" not in json.dumps(srv.requests[0]["tools"])     # not on macOS; nohup is everywhere
+    assert not [t for t in developer_texts(transcript(h)) if t.startswith("[harness] turn")]
+    assert mod.DEFAULT_CONFIG["status_line"] is False and mod.DEFAULT_CONFIG["compaction"]["enabled"] is True
+
+
+def test_a_prompt_that_names_the_transcript_gets_its_real_path(tmp_path):
+    srv = FakeResponses([[say("ok")]])
+    try:
+        h = make_session(tmp_path, srv.url)
+        (h / "prompt.md").write_text("Your editable context is stored in {transcript_path}.\n")
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv.close()
+    sent = srv.requests[0]["instructions"]
+    assert "{transcript_path}" not in sent
+    assert f"Your editable context is stored in {h / 'transcript.json'}." in sent
 
 
 def test_gateway_model_names_get_the_builtin_price(tmp_path):
@@ -193,7 +209,7 @@ def test_unknown_model_shows_no_cost_and_known_model_uses_builtin_price(tmp_path
     script = [[call("bash", 1, command="true")], [say("ok")]]
     srv = FakeResponses(script)
     try:
-        h = make_session(tmp_path, srv.url, pricing_per_token=None)       # model "fake": no built-in price
+        h = make_session(tmp_path, srv.url, pricing_per_token=None, status_line=True)   # "fake": no built-in price
         assert load_runtime(h).Agent(h).run() == 0
     finally:
         srv.close()

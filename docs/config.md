@@ -254,9 +254,9 @@ A model may return nothing when no natural follow-up is implied; suggestions are
 
 ### Optional context compaction
 
-Context remains model-managed by default: Freehand does not summarize or remove history automatically.
-To opt into rolling automatic summaries, use **Settings → Context** in the browser or desktop app, or add this
-object to `~/.freehand/config.json` for new sessions:
+In this fork rolling automatic summaries are on by default (upstream leaves the context to the model and has them
+off). To change the thresholds or turn them off, use **Settings → Context** in the browser or desktop app, or add
+this object to `~/.freehand/config.json` for new sessions:
 
 ```json
 {
@@ -271,7 +271,7 @@ object to `~/.freehand/config.json` for new sessions:
 
 | Key inside `compaction` | Default | Meaning |
 |---|---|---|
-| `enabled` | `false` | opt into automatic summaries; `false` preserves model-managed context |
+| `enabled` | `true` | automatic summaries; `false` leaves the context as it is until the window is full |
 | `threshold_tokens` | `null` | fixed absolute token threshold; `null` uses the model window minus reserve |
 | `reserve_tokens` | `16384` | headroom below the model's context window, not the summary's output length |
 | `keep_recent_tokens` | `20000` | recent tokens kept verbatim, rounded to safe message boundaries |
@@ -326,6 +326,10 @@ new sessions, or the existing session's `config.json` while it is idle; the next
 tool description, or status-line format is changed by this setting.
 
 ### Context reminders and masking (a session's `config.json`)
+
+The status line is off by default in this fork, and the default prompt does not describe it or `transcript.json`.
+Set `"status_line": true` to get it back; a model that should act on it also needs a prompt that says its context
+is the editable file `transcript.json`.
 
 The status line after each turn shows the context size and, when the window is known, how much of it is used:
 `context 70,000 tokens (26% of the 262,144-token limit)`. On the turn the context passes a mark it ends with a note that names the mark:

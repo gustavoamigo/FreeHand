@@ -91,7 +91,7 @@ def test_disabled_keeps_existing_behavior(tmp_path):
 
 
 def test_defaults_and_thresholds():
-    assert c.settings({})["enabled"] is False
+    assert c.settings({})["enabled"] is True            # on unless a config turns it off
     cfg = {"context_window": 200000, "compaction": {"enabled": True}}
     assert c.threshold(cfg, c.settings(cfg)) == 183616
     cfg["compaction"].update(threshold_tokens=100000, model_overrides={

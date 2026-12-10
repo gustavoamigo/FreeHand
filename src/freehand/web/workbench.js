@@ -1221,7 +1221,7 @@
       const draw = () => {
         const current = scope === "current";
         const saved = current ? view.state.compaction || {} : defaults;
-        let enabled = Boolean(saved.enabled);
+        let enabled = saved.enabled !== false;   // on unless turned off: the runtime's default
         const threshold = textBox(saved.threshold_tokens ?? "", "number", tr("Auto", "自动"));
         const reserve = textBox(saved.reserve_tokens ?? 16384, "number");
         const recent = textBox(saved.keep_recent_tokens ?? 20000, "number");

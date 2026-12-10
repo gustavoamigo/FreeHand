@@ -201,24 +201,26 @@ def test_overview_commits_shows_the_branch_and_settings_is_one_window(client, ch
     assert not chrome_page.exceptions
 
 
-def test_context_settings_are_opt_in_and_save_current_or_new_defaults(client, chrome_page):
+def test_context_settings_start_on_and_save_current_or_new_defaults(client, chrome_page):
     sid = create(client)
     start(chrome_page, client, sid)
     chrome_page.eval("void openSettings('context')")
     chrome_page.wait_for("Boolean(document.querySelector('.workbench[data-section=compaction] input'))")
-    # a switch, off until the person turns it on; the thresholds show with it
+    # a switch, on until the person turns it off (the runtime's default); the thresholds show with it
     enabled = "document.querySelector('.workbench[data-section=compaction] .switch')"
-    assert chrome_page.eval(enabled + ".getAttribute('aria-checked')") == "false"
-    assert not chrome_page.eval("document.querySelector('[aria-label=\"Start at (tokens)\"]').checkVisibility()")
-    chrome_page.eval(enabled + ".click(); "
-                     "document.querySelector('[aria-label=\"Start at (tokens)\"]').value = '100000'; "
+    assert chrome_page.eval(enabled + ".getAttribute('aria-checked')") == "true"
+    assert chrome_page.eval("document.querySelector('[aria-label=\"Start at (tokens)\"]').checkVisibility()")
+    chrome_page.eval("document.querySelector('[aria-label=\"Start at (tokens)\"]').value = '100000'; "
                      "[...document.querySelectorAll('.workbench button')].find(b => "
                      "b.textContent === 'Save').click()")
-    chrome_page.wait_for("view.state.compaction?.enabled === true")
+    chrome_page.wait_for("view.state.compaction?.threshold_tokens === 100000")
     assert client.hub.controller(sid).agent.cfg["compaction"]["threshold_tokens"] == 100000
     chrome_page.eval("const target = document.querySelector('.workbench[data-section=compaction] select'); "
                      "target.value = 'defaults'; target.dispatchEvent(new Event('change'))")
-    # the new conversations' defaults are still off: saved as they are
+    # the new conversations' defaults are untouched by that save: still on, with no threshold of their own
+    chrome_page.wait_for(enabled + ".getAttribute('aria-checked') === 'true'")
+    assert chrome_page.eval("document.querySelector('[aria-label=\"Start at (tokens)\"]').value") == ""
+    chrome_page.eval(enabled + ".click()")                       # turned off for new conversations only
     chrome_page.wait_for(enabled + ".getAttribute('aria-checked') === 'false'")
     chrome_page.eval("[...document.querySelectorAll('.workbench button')].find(b => "
                      "b.textContent === 'Save').click()")

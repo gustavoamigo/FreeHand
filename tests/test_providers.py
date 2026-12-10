@@ -23,7 +23,7 @@ def test_anthropic_loop_sends_the_documented_request_and_keeps_thinking_verbatim
     srv = FakeAnthropic([[thinking("Check the file first.", "sig-abc"), tool_use("bash", 1, command="echo hi")],
                          [text("printed hi")]])
     try:
-        h = anthropic_session(tmp_path, srv.url, monkeypatch)
+        h = anthropic_session(tmp_path, srv.url, monkeypatch, status_line=True)
         assert load_runtime(h).Agent(h).run() == 0
     finally:
         srv.close()
@@ -422,7 +422,7 @@ def test_openrouter_reasoning_details_and_mistral_quirks_and_stream_options_fall
     srv = FakeChat([first_rejects_stream_options, first_rejects_stream_options, second_checks_mistral_and_details],
                    usage={"prompt_tokens": 100, "completion_tokens": 20, "cost": 0.00125})
     try:
-        h = chat_session(tmp_path, srv.url, model="mistralai/devstral-2512")
+        h = chat_session(tmp_path, srv.url, model="mistralai/devstral-2512", status_line=True)   # a note after the tool result
         assert load_runtime(h).Agent(h).run() == 0
     finally:
         srv.close()
