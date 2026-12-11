@@ -72,6 +72,12 @@ class FreehandAgent(BaseAgent):
                          load_trajectory=load_trajectory, environment_logs_dir=environment_logs_dir)
         self.overrides: dict[str, Any] = dict(kwargs)
         self.root = str(self.overrides.pop("session_root", "/freehand"))
+        # prompt_path: a prompt file on the host to run with in place of the packaged prompt.md (an experiment's
+        # variant). It must exist when the agent is built, so a wrong path stops the job before any trial.
+        prompt = self.overrides.pop("prompt_path", None)
+        self.prompt = Path(str(prompt)).expanduser() if prompt else PROMPT
+        if not self.prompt.is_file():
+            raise FileNotFoundError(f"freehand: prompt_path {self.prompt} is not a file")
         self._user = "root"
         self._context: AgentContext | None = None
         self._t0 = 0.0
@@ -102,7 +108,8 @@ class FreehandAgent(BaseAgent):
             if key in cfg and key != "_doc":
                 cfg[key] = _coerce(raw if isinstance(raw, (dict, list)) else str(raw), cfg[key])
             else:
-                self.logger.warning("freehand: ignoring unknown agent kwarg %s", key)
+                # A setting the runtime does not have would otherwise be dropped without a trace in the results.
+                raise ValueError(f"freehand: unknown agent kwarg {key}")
         return cfg
 
     # The in-container harness is pure stdlib, so an image without python3 only needs the distro package: the harness
@@ -179,7 +186,7 @@ class FreehandAgent(BaseAgent):
             src = tmp / "harness"
             shutil.copytree(RUNTIME, src, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
             src.chmod(0o755)  # copytree preserves a checkout's private root mode; non-root task users must read it.
-            shutil.copy2(PROMPT, tmp / "prompt.md")
+            shutil.copy2(self.prompt, tmp / "prompt.md")
             for f in src.rglob("*"):
                 f.chmod(0o755 if (f.is_dir() or f.suffix == ".sh" or f.name == "agent.py") else 0o644)
             (tmp / "prompt.md").chmod(0o644)

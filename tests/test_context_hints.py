@@ -351,6 +351,9 @@ def test_the_harbor_adapter_takes_the_four_settings(monkeypatch):
     cfg = agent._config()
     assert (cfg["context_hint_step"], cfg["context_hint_percent"]) == (10, 30)
     assert cfg["context_mask_every_turn"] is True and cfg["context_mask_keep_tokens"] == 12000
+    agent.overrides = {"context_hint_tokens": "3000"}        # a setting that no longer exists must not pass silently
+    with pytest.raises(ValueError, match="unknown agent kwarg context_hint_tokens"):
+        agent._config()
     agent.overrides = {}
     cfg = agent._config()
     assert cfg["context_hint_step"] == 5
